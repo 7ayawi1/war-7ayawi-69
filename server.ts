@@ -1,6 +1,8 @@
+import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import type {
   AllianceSummary,
@@ -668,6 +670,121 @@ async function createApp() {
       res.status(404).json({
         error: `تعذر جلب بيانات الوحدة العسكرية (${(err as Error).message}).`,
       });
+    }
+  });
+
+  app.post('/api/ai/recommend-build', async (req, res) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error:
+          'مفتاح الذكاء الاصطناعي (GEMINI_API_KEY) غير مضبوط في إعدادات الخادم (Settings > Secrets). تعمل الحاسبة الرياضية الفورية بشكل كامل دون الحاجة للمفتاح.',
+      });
+      return;
+    }
+
+    const {
+      level = 30,
+      companiesOwned = 2,
+      workersCount = 2,
+      playstyle = 'war',
+      pillUsage = 'standard',
+      budgetTier = 'medium',
+      recommendedSkills = {},
+    } = req.body ?? {};
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const prompt = `حلل وضع هذا اللاعب في لعبة WarEra وقدم له أفضل خطة بناء وتجهيز عسكري/اقتصادي بالعربية:
+- المستوى (Level): ${level}
+- عدد الشركات: ${companiesOwned}
+- عدد العمال: ${workersCount}
+- النمط المطلوب: ${playstyle}
+- استخدام الكبسولات (Pills +60% لمدة 8 ساعات يتبعه تأثير سلبي 15.5 ساعة): ${pillUsage}
+- الميزانية التقريبية للعتاد: ${budgetTier}
+- التوزيع الرياضي المبدئي للمهارات: ${JSON.stringify(recommendedSkills)}
+
+معلومات اللعبة الدقيقة:
+- الأسلحة: Knife (شائع), Gun (غير شائع), Rifle (نادر), Sniper (ملحمي), Tank (أسطوري), Jet (خرافي).
+- الدروع: Helmet (يزيد Crit Damage), Chest & Pants (Armor مع soft-cap بعد 50%), Boots (Dodge), Gloves (Precision للوصول لـ 100%).
+- الذخيرة: Light (+10%), Medium (+20%), Heavy (+40%).
+- الطعام: Bread (+10% HP), Steak (+15% HP), Cooked Fish (+20% HP).`;
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: prompt,
+        system_instruction:
+          'أنت مستشار تكتيكي خبير في لعبة WarEra تخدم مجتمع العراق والتحالف. قدم نصائح دقيقة، واقعية، مختصرة، وباللغة العربية فقط بدون مبالغات، مع التركيز على نسب السلاح والدروع والوصول لدقة 100% وتجنب فخ الديباف.',
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              recommendedPathTitle: { type: 'string' },
+              skillDistributionSummary: { type: 'string' },
+              recommendedEquipmentSet: {
+                type: 'object',
+                properties: {
+                  weapon: { type: 'string' },
+                  helmet: { type: 'string' },
+                  chestAndPants: { type: 'string' },
+                  boots: { type: 'string' },
+                  gloves: { type: 'string' },
+                  ammoAndFood: { type: 'string' },
+                  pillStrategy: { type: 'string' },
+                },
+                required: [
+                  'weapon',
+                  'helmet',
+                  'chestAndPants',
+                  'boots',
+                  'gloves',
+                  'ammoAndFood',
+                  'pillStrategy',
+                ],
+              },
+              ratioTargets: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+              warGuideSteps: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+              tradeoffsAndWarnings: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+            },
+            required: [
+              'recommendedPathTitle',
+              'skillDistributionSummary',
+              'recommendedEquipmentSet',
+              'ratioTargets',
+              'warGuideSteps',
+              'tradeoffsAndWarnings',
+            ],
+          },
+        },
+      });
+
+      const rawText = interaction.output_text?.trim();
+      if (!rawText) {
+        res.status(502).json({ error: 'لم يُرجع نموذج الذكاء الاصطناعي نصاً صالحاً.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawText);
+      res.json({ recommendation: parsed, generatedAt: new Date().toISOString() });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'خطأ غير معروف';
+      res.status(500).json({ error: `تعذر الحصول على توصية الذكاء الاصطناعي: ${msg}` });
     }
   });
 

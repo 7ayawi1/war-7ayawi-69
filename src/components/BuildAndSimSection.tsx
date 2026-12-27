@@ -24,7 +24,24 @@ interface BuildAndSimSectionProps {
   onClearImported: () => void;
 }
 
-type ToolSubView = 'optimizer' | 'combatSim' | 'companyRoi';
+type ToolSubView = 'optimizer' | 'companyRoi';
+
+interface AiBuildAdvice {
+  recommendedPathTitle: string;
+  skillDistributionSummary: string;
+  recommendedEquipmentSet: {
+    weapon: string;
+    helmet: string;
+    chestAndPants: string;
+    boots: string;
+    gloves: string;
+    ammoAndFood: string;
+    pillStrategy: string;
+  };
+  ratioTargets: string[];
+  warGuideSteps: string[];
+  tradeoffsAndWarnings: string[];
+}
 
 export function BuildAndSimSection({
   importedCitizen,
@@ -42,6 +59,7 @@ export function BuildAndSimSection({
   const [depositBonusPercent, setDepositBonusPercent] = useState<number>(30);
   const [weaponPower, setWeaponPower] = useState<number>(90);
   const [ammoBonusPercent, setAmmoBonusPercent] = useState<number>(10);
+  const [budgetTier, setBudgetTier] = useState<'low' | 'medium' | 'high'>('medium');
 
   // Comparison & Custom Build State
   const [compareTarget, setCompareTarget] = useState<'alternative' | 'custom'>('alternative');
@@ -49,17 +67,10 @@ export function BuildAndSimSection({
     createEmptySkillLevels()
   );
 
-  // Combat & Pill Simulator State
-  const [simBaseAttack, setSimBaseAttack] = useState<number>(325);
-  const [simWeaponAttack, setSimWeaponAttack] = useState<number>(150);
-  const [simAmmoBonus, setSimAmmoBonus] = useState<number>(20);
-  const [simPillBoost, setSimPillBoost] = useState<number>(25);
-  const [simCritChance, setSimCritChance] = useState<number>(45);
-  const [simCritDamage, setSimCritDamage] = useState<number>(220);
-  const [simPrecision, setSimPrecision] = useState<number>(85);
-  const [simHungerPool, setSimHungerPool] = useState<number>(9);
-  const [simFoodPrice, setSimFoodPrice] = useState<number>(2.5);
-  const [simPillPrice, setSimPillPrice] = useState<number>(18);
+  // Gemini AI Tactical Advisor State
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiAdvice, setAiAdvice] = useState<AiBuildAdvice | null>(null);
 
   // Company ROI Calculator State
   const [roiCompanies, setRoiCompanies] = useState<number>(4);
@@ -141,41 +152,44 @@ export function BuildAndSimSection({
     setCustomSkills((prev) => ({ ...prev, [key]: clamped }));
   }
 
-  // Combat simulator math
-  const simResult = useMemo(() => {
-    const effectiveAttack = simBaseAttack + simWeaponAttack;
-    const mult = (1 + simAmmoBonus / 100) * (1 + simPillBoost / 100);
-    const critFactor = 1 - simCritChance / 100 + (simCritChance / 100) * (1 + simCritDamage / 100);
-    const precisionFactor = Math.min(100, simPrecision) / 100;
-    const avgHit = Math.round(effectiveAttack * mult * critFactor * precisionFactor);
-    const minHit = Math.round(effectiveAttack * mult * precisionFactor * 0.9);
-    const maxHit = Math.round(effectiveAttack * mult * (1 + simCritDamage / 100));
-    const pillCycles = Math.max(1, Math.floor((simHungerPool * 1.5) / 2));
-    const hitsPerCycle = 18;
-    const totalDailyHits = pillCycles * hitsPerCycle;
-    const dailyDmgLow = minHit * totalDailyHits;
-    const dailyDmgHigh = Math.round(avgHit * totalDailyHits * 1.15);
-    const dailyCost = Number((pillCycles * simPillPrice + simHungerPool * 1.2 * simFoodPrice).toFixed(1));
-    return { avgHit, minHit, maxHit, pillCycles, totalDailyHits, dailyDmgLow, dailyDmgHigh, dailyCost };
-  }, [
-    simBaseAttack,
-    simWeaponAttack,
-    simAmmoBonus,
-    simPillBoost,
-    simCritChance,
-    simCritDamage,
-    simPrecision,
-    simHungerPool,
-    simFoodPrice,
-    simPillPrice,
-  ]);
+  async function requestAiRecommendation() {
+    setAiLoading(true);
+    setAiError(null);
+    try {
+      const res = await fetch('/api/ai/recommend-build', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          level,
+          companiesOwned,
+          workersCount,
+          playstyle,
+          pillUsage,
+          budgetTier,
+          recommendedSkills: optimizerResult.recommended.skills,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setAiError(json.error || 'تعذر الحصول على توصية الذكاء الاصطناعي.');
+      } else {
+        setAiAdvice(json.recommendation as AiBuildAdvice);
+      }
+    } catch {
+      setAiError('تعذر الاتصال بالخادم لتوليد توصية الذكاء الاصطناعي.');
+    } finally {
+      setAiLoading(false);
+    }
+  }
 
   // Company ROI math
   const roiResult = useMemo(() => {
     const totalWorkers = roiCompanies * roiWorkersPerCompany;
     const depositMult = 1 + roiDepositBonus / 100;
     const mgmtBonus = 1 + roiManagementLevel * 0.04;
-    const dailyPP = Math.round(totalWorkers * 72 * depositMult * mgmtBonus + roiCompanies * 85 * depositMult);
+    const dailyPP = Math.round(
+      totalWorkers * 72 * depositMult * mgmtBonus + roiCompanies * 85 * depositMult
+    );
     const grossRevenue = Number((dailyPP * roiUnitMarketPrice).toFixed(2));
     const totalWages = Number((totalWorkers * roiWorkerWage).toFixed(2));
     const netProfit = Number((grossRevenue - totalWages).toFixed(2));
@@ -195,16 +209,17 @@ export function BuildAndSimSection({
       {/* Header & Sub-tool Switcher */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-100">حاسبة البناء الذكية وأدوات المحاكاة</h1>
-          <p className="mt-1 text-xs text-slate-400">
-            تعمل الحسابات مباشرة في المتصفح دون اشتراط تسجيل دخول، وتعرض نطاقات تقديرية استرشادية.
+          <h1 className="text-xl font-bold text-[var(--text-primary)]">
+            حاسبة البيلد الذكية والمستشار التكتيكي
+          </h1>
+          <p className="mt-1 text-xs text-[var(--text-muted)]">
+            توزيع نقاط المهارات تلقائياً مع مقارنة البدائل، واستشارة الذكاء الاصطناعي لأفضل سيت سلاح ودروع وكبسولة.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-800 bg-[#111827] p-1">
+        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
           {[
-            { id: 'optimizer' as const, label: 'حاسبة البناء الذكية' },
-            { id: 'combatSim' as const, label: 'محاكي المعركة والكبسولة' },
+            { id: 'optimizer' as const, label: 'حاسبة البيلد والذكاء الاصطناعي' },
             { id: 'companyRoi' as const, label: 'حاسبة الشركات والعمال' },
           ].map((item) => (
             <button
@@ -212,7 +227,9 @@ export function BuildAndSimSection({
               type="button"
               onClick={() => setSubView(item.id)}
               className={`rounded-lg px-3.5 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
-                subView === item.id ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                subView === item.id
+                  ? 'bg-[var(--accent-primary)] text-[var(--accent-fg)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               {item.label}
@@ -222,17 +239,21 @@ export function BuildAndSimSection({
       </div>
 
       {importedCitizen && subView === 'optimizer' && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-soft)] px-4 py-3 text-xs">
           <div>
-            <span className="font-semibold text-amber-300">تم استيراد بيانات المواطن المباشرة: </span>
-            <span className="text-slate-100">{importedCitizen.username}</span>
-            <span className="mx-2 text-slate-400">·</span>
-            <span className="text-slate-300">المستوى {importedCitizen.level} (يمكنك مقارنة بنائه في "بناء مخصص")</span>
+            <span className="font-semibold text-[var(--accent-primary)]">
+              تم استيراد بيانات المواطن المباشرة:{' '}
+            </span>
+            <span className="text-[var(--text-primary)]">{importedCitizen.username}</span>
+            <span className="mx-2 text-[var(--text-muted)]">·</span>
+            <span className="text-[var(--text-secondary)]">
+              المستوى {importedCitizen.level} (تم تحميل مهاراته في البناء المخصص للمقارنة)
+            </span>
           </div>
           <button
             type="button"
             onClick={onClearImported}
-            className="text-amber-300 hover:text-amber-200 underline underline-offset-2"
+            className="text-[var(--accent-primary)] underline underline-offset-2"
           >
             إلغاء الاستيراد
           </button>
@@ -244,17 +265,17 @@ export function BuildAndSimSection({
           {/* Inputs Grid */}
           <section
             aria-labelledby="optimizer-inputs-heading"
-            className="rounded-xl border border-slate-800 bg-[#111827] p-6"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6"
           >
-            <h2 id="optimizer-inputs-heading" className="text-base font-bold text-slate-100">
+            <h2 id="optimizer-inputs-heading" className="text-base font-bold text-[var(--text-primary)]">
               1. مدخلات اللاعب والموارد
             </h2>
 
             <div className="mt-4 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
               <div>
-                <label htmlFor="opt-level" className="block text-xs font-medium text-slate-300">
+                <label htmlFor="opt-level" className="block text-xs font-medium text-[var(--text-secondary)]">
                   مستوى اللاعب (Level):{' '}
-                  <span className="font-mono-num text-amber-400">{level}</span>
+                  <span className="font-mono-num text-[var(--accent-primary)]">{level}</span>
                 </label>
                 <input
                   id="opt-level"
@@ -263,9 +284,9 @@ export function BuildAndSimSection({
                   max={100}
                   value={level}
                   onChange={(e) => setLevel(Number(e.target.value))}
-                  className="mt-2 w-full accent-amber-500"
+                  className="mt-2 w-full accent-[var(--accent-primary)]"
                 />
-                <div className="mt-1 flex justify-between font-mono-num text-[11px] text-slate-500">
+                <div className="mt-1 flex justify-between font-mono-num text-[11px] text-[var(--text-muted)]">
                   <span>1</span>
                   <span>المتاح: {totalBudget} نقطة</span>
                   <span>100</span>
@@ -273,7 +294,7 @@ export function BuildAndSimSection({
               </div>
 
               <div>
-                <label htmlFor="opt-companies" className="block text-xs font-medium text-slate-300">
+                <label htmlFor="opt-companies" className="block text-xs font-medium text-[var(--text-secondary)]">
                   عدد الشركات المملوكة
                 </label>
                 <input
@@ -283,12 +304,12 @@ export function BuildAndSimSection({
                   max={12}
                   value={companiesOwned}
                   onChange={(e) => setCompaniesOwned(Math.max(0, Math.min(12, Number(e.target.value))))}
-                  className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-sm text-slate-100 focus:border-amber-500 focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-sm text-[var(--text-primary)]"
                 />
               </div>
 
               <div>
-                <label htmlFor="opt-workers" className="block text-xs font-medium text-slate-300">
+                <label htmlFor="opt-workers" className="block text-xs font-medium text-[var(--text-secondary)]">
                   عدد العمال الحاليين
                 </label>
                 <input
@@ -298,13 +319,13 @@ export function BuildAndSimSection({
                   max={25}
                   value={workersCount}
                   onChange={(e) => setWorkersCount(Math.max(0, Math.min(25, Number(e.target.value))))}
-                  className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-sm text-slate-100 focus:border-amber-500 focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-sm text-[var(--text-primary)]"
                 />
               </div>
 
               <div>
-                <label htmlFor="opt-bonus-sp" className="block text-xs font-medium text-slate-300">
-                  نقاط مهارات إضافية (إنجازات/سابق)
+                <label htmlFor="opt-bonus-sp" className="block text-xs font-medium text-[var(--text-secondary)]">
+                  نقاط مهارات إضافية
                 </label>
                 <input
                   id="opt-bonus-sp"
@@ -313,12 +334,12 @@ export function BuildAndSimSection({
                   max={200}
                   value={bonusSkillPoints}
                   onChange={(e) => setBonusSkillPoints(Math.max(0, Math.min(200, Number(e.target.value))))}
-                  className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-sm text-slate-100 focus:border-amber-500 focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-sm text-[var(--text-primary)]"
                 />
               </div>
 
               <div className="sm:col-span-2 lg:col-span-4">
-                <span className="block text-xs font-medium text-slate-300">نمط اللعب المطلوب</span>
+                <span className="block text-xs font-medium text-[var(--text-secondary)]">نمط اللعب المطلوب</span>
                 <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {[
                     { id: 'war' as const, label: 'حربي (War)' },
@@ -332,8 +353,8 @@ export function BuildAndSimSection({
                       onClick={() => setPlaystyle(mode.id)}
                       className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
                         playstyle === mode.id
-                          ? 'border-amber-500 bg-amber-500 text-slate-950'
-                          : 'border-slate-700 bg-[#0B1117] text-slate-300 hover:border-slate-600'
+                          ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-fg)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                       }`}
                     >
                       {mode.label}
@@ -343,14 +364,14 @@ export function BuildAndSimSection({
               </div>
 
               <div>
-                <label htmlFor="opt-pill" className="block text-xs font-medium text-slate-300">
+                <label htmlFor="opt-pill" className="block text-xs font-medium text-[var(--text-secondary)]">
                   استخدام الكبسولات (Pills)
                 </label>
                 <select
                   id="opt-pill"
                   value={pillUsage}
                   onChange={(e) => setPillUsage(e.target.value as PillIntensity)}
-                  className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 >
                   <option value="none">بدون كبسولات</option>
                   <option value="standard">قياسي (وقت الحسم)</option>
@@ -359,14 +380,14 @@ export function BuildAndSimSection({
               </div>
 
               <div>
-                <label htmlFor="opt-deposit" className="block text-xs font-medium text-slate-300">
+                <label htmlFor="opt-deposit" className="block text-xs font-medium text-[var(--text-secondary)]">
                   مكافأة المورد / الإيداع (%)
                 </label>
                 <select
                   id="opt-deposit"
                   value={depositBonusPercent}
                   onChange={(e) => setDepositBonusPercent(Number(e.target.value))}
-                  className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-xs text-[var(--text-primary)]"
                 >
                   <option value={0}>0% (بدون إيداع)</option>
                   <option value={30}>30% (منطقة بمورد مناسب)</option>
@@ -374,7 +395,7 @@ export function BuildAndSimSection({
               </div>
 
               <div>
-                <label htmlFor="opt-weapon" className="block text-xs font-medium text-slate-300">
+                <label htmlFor="opt-weapon" className="block text-xs font-medium text-[var(--text-secondary)]">
                   قوة السلاح المقدرة
                 </label>
                 <input
@@ -384,19 +405,19 @@ export function BuildAndSimSection({
                   max={400}
                   value={weaponPower}
                   onChange={(e) => setWeaponPower(Math.max(0, Math.min(400, Number(e.target.value))))}
-                  className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-sm text-slate-100 focus:border-amber-500 focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-sm text-[var(--text-primary)]"
                 />
               </div>
 
               <div>
-                <label htmlFor="opt-ammo" className="block text-xs font-medium text-slate-300">
+                <label htmlFor="opt-ammo" className="block text-xs font-medium text-[var(--text-secondary)]">
                   مكافأة الذخيرة (%)
                 </label>
                 <select
                   id="opt-ammo"
                   value={ammoBonusPercent}
                   onChange={(e) => setAmmoBonusPercent(Number(e.target.value))}
-                  className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-xs text-[var(--text-primary)]"
                 >
                   <option value={0}>0% (بدون ذخيرة)</option>
                   <option value={10}>10% (ذخيرة خفيفة)</option>
@@ -407,47 +428,149 @@ export function BuildAndSimSection({
             </div>
           </section>
 
+          {/* AI Tactical Advisor Card */}
+          <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
+              <div>
+                <h2 className="text-base font-bold text-[var(--text-primary)]">
+                  2. المستشار التكتيكي بالذكاء الاصطناعي (ترشيح أفضل سيت سلاح ودروع ونسب)
+                </h2>
+                <p className="mt-1 text-xs text-[var(--text-muted)]">
+                  يحلل وضعك وميزانيتك ليرشح لك السلاح والدرع والقفازات والحذاء والذخيرة وبروتوكول الكبسولات المناسب.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <select
+                  aria-label="ميزانية العتاد"
+                  value={budgetTier}
+                  onChange={(e) => setBudgetTier(e.target.value as 'low' | 'medium' | 'high')}
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                >
+                  <option value="low">ميزانية اقتصادية (T1-T2)</option>
+                  <option value="medium">ميزانية متوسطة (T3-T4)</option>
+                  <option value="high">ميزانية مفتوحة (T5-T6)</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => void requestAiRecommendation()}
+                  disabled={aiLoading}
+                  className="rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-60 whitespace-nowrap"
+                >
+                  {aiLoading ? 'جارٍ تحليل الخطة...' : 'ترشيح أفضل سيت وخطة بالذكاء'}
+                </button>
+              </div>
+            </div>
+
+            {aiError && <p className="text-xs text-rose-700 dark:text-rose-400">{aiError}</p>}
+
+            {aiAdvice && (
+              <div className="space-y-4 pt-2 text-xs">
+                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4">
+                  <h3 className="text-sm font-bold text-[var(--accent-primary)]">
+                    {aiAdvice.recommendedPathTitle}
+                  </h3>
+                  <p className="mt-1.5 text-[var(--text-secondary)] leading-relaxed">
+                    {aiAdvice.skillDistributionSummary}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                  {[
+                    { label: 'السلاح المرشح', val: aiAdvice.recommendedEquipmentSet.weapon },
+                    { label: 'الخوذة (Crit Dmg)', val: aiAdvice.recommendedEquipmentSet.helmet },
+                    { label: 'الصدر والبنطال (Armor)', val: aiAdvice.recommendedEquipmentSet.chestAndPants },
+                    { label: 'القفازات (Precision)', val: aiAdvice.recommendedEquipmentSet.gloves },
+                    { label: 'الحذاء (Dodge)', val: aiAdvice.recommendedEquipmentSet.boots },
+                    { label: 'الذخيرة والطعام والكبسولة', val: `${aiAdvice.recommendedEquipmentSet.ammoAndFood} · ${aiAdvice.recommendedEquipmentSet.pillStrategy}` },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5"
+                    >
+                      <div className="font-semibold text-[var(--accent-primary)]">{item.label}</div>
+                      <p className="mt-1 text-[var(--text-secondary)] leading-relaxed">{item.val}</p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <div>
+                    <h4 className="font-semibold text-[var(--text-primary)]">النسب المستهدفة</h4>
+                    <ul className="mt-1.5 space-y-1 text-[var(--text-secondary)] list-disc pr-4">
+                      {aiAdvice.ratioTargets.map((r) => (
+                        <li key={r}>{r}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div>
+                    <h4 className="font-semibold text-emerald-700 dark:text-emerald-400">خطوات التنفيذ والكايد</h4>
+                    <ul className="mt-1.5 space-y-1 text-[var(--text-secondary)] list-disc pr-4">
+                      {aiAdvice.warGuideSteps.map((s) => (
+                        <li key={s}>{s}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div>
+                    <h4 className="font-semibold text-rose-700 dark:text-rose-400">تحذيرات وتنازلات</h4>
+                    <ul className="mt-1.5 space-y-1 text-[var(--text-secondary)] list-disc pr-4">
+                      {aiAdvice.tradeoffsAndWarnings.map((w) => (
+                        <li key={w}>{w}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
           {/* Recommended Output + Reasons / Pros / Tradeoffs */}
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-            {/* Recommended Skills & Rationale */}
-            <section className="xl:col-span-7 rounded-xl border border-slate-800 bg-[#111827] p-6 space-y-5">
-              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-800 pb-4">
+            <section className="xl:col-span-7 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 space-y-5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border-subtle)] pb-4">
                 <div>
-                  <p className="text-xs font-medium text-amber-400">التوصية التلقائية الفورية</p>
-                  <h2 className="text-lg font-bold text-slate-100">{optimizerResult.recommended.nameAr}</h2>
+                  <p className="text-xs font-medium text-[var(--accent-primary)]">التوصية الرياضية الفورية</p>
+                  <h2 className="text-lg font-bold text-[var(--text-primary)]">
+                    {optimizerResult.recommended.nameAr}
+                  </h2>
                 </div>
-                <div className="font-mono-num text-xs text-slate-300">
-                  المستخدم: <span className="font-bold text-amber-400">{optimizerResult.recommended.spentPoints}</span> /{' '}
-                  {optimizerResult.recommended.totalPoints} نقطة (متبقي {optimizerResult.recommended.remainingPoints})
+                <div className="font-mono-num text-xs text-[var(--text-secondary)]">
+                  المستخدم:{' '}
+                  <span className="font-bold text-[var(--accent-primary)]">
+                    {optimizerResult.recommended.spentPoints}
+                  </span>{' '}
+                  / {optimizerResult.recommended.totalPoints} نقطة (متبقي{' '}
+                  {optimizerResult.recommended.remainingPoints})
                 </div>
               </div>
 
               {/* Estimated Ranges */}
-              <div className="grid grid-cols-2 gap-4 rounded-lg border border-slate-800 bg-[#0B1117] p-4 sm:grid-cols-4 text-xs">
+              <div className="grid grid-cols-2 gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4 sm:grid-cols-4 text-xs">
                 <div>
-                  <span className="text-slate-400">نطاق الدمج اليومي التقديري</span>
-                  <div className="mt-1 font-mono-num font-bold text-amber-400">
+                  <span className="text-[var(--text-muted)]">نطاق الدمج اليومي</span>
+                  <div className="mt-1 font-mono-num font-bold text-[var(--accent-primary)]">
                     {formatCompactNumber(optimizerResult.recommended.metrics.dailyDamageMin)} –{' '}
                     {formatCompactNumber(optimizerResult.recommended.metrics.dailyDamageMax)}
                   </div>
                 </div>
                 <div>
-                  <span className="text-slate-400">نطاق الضربة الواحدة</span>
-                  <div className="mt-1 font-mono-num font-bold text-slate-100">
+                  <span className="text-[var(--text-muted)]">نطاق الضربة الواحدة</span>
+                  <div className="mt-1 font-mono-num font-bold text-[var(--text-primary)]">
                     {formatExactNumber(optimizerResult.recommended.metrics.damagePerHitMin)} –{' '}
                     {formatExactNumber(optimizerResult.recommended.metrics.damagePerHitMax)}
                   </div>
                 </div>
                 <div>
-                  <span className="text-slate-400">نطاق الإنتاج اليومي (PP)</span>
-                  <div className="mt-1 font-mono-num font-bold text-emerald-400">
+                  <span className="text-[var(--text-muted)]">الإنتاج اليومي (PP)</span>
+                  <div className="mt-1 font-mono-num font-bold text-emerald-700 dark:text-emerald-400">
                     {formatExactNumber(optimizerResult.recommended.metrics.dailyProductionMin)} –{' '}
                     {formatExactNumber(optimizerResult.recommended.metrics.dailyProductionMax)}
                   </div>
                 </div>
                 <div>
-                  <span className="text-slate-400">الغنائم ودورات الكبسولة</span>
-                  <div className="mt-1 font-mono-num font-bold text-slate-200">
+                  <span className="text-[var(--text-muted)]">الغنائم والكبسولات</span>
+                  <div className="mt-1 font-mono-num font-bold text-[var(--text-primary)]">
                     {optimizerResult.recommended.metrics.lootChancePercent}% ·{' '}
                     {optimizerResult.recommended.metrics.pillCyclesPerDay} دورة/يوم
                   </div>
@@ -455,7 +578,7 @@ export function BuildAndSimSection({
               </div>
 
               {/* Skill Allocation Hairline Matrix */}
-              <div className="grid grid-cols-1 gap-x-8 divide-y divide-slate-800/70 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
                 {ALL_SKILL_KEYS.map((key) => {
                   const def = SKILL_DEFINITIONS[key];
                   const lvl = optimizerResult.recommended.skills[key];
@@ -464,15 +587,19 @@ export function BuildAndSimSection({
                   return (
                     <div
                       key={key}
-                      className="flex items-center justify-between py-2.5 text-xs border-b border-slate-800/70"
+                      className="flex items-center justify-between py-2.5 text-xs border-b border-[var(--border-subtle)]"
                     >
                       <div>
-                        <div className="font-medium text-slate-200">{def.labelAr}</div>
-                        <div className="font-mono-num text-[11px] text-slate-500">
+                        <div className="font-medium text-[var(--text-primary)]">{def.labelAr}</div>
+                        <div className="font-mono-num text-[11px] text-[var(--text-muted)]">
                           {val} {def.unit} · {cost} نقطة
                         </div>
                       </div>
-                      <div className={`font-mono-num text-sm font-bold ${lvl > 0 ? 'text-amber-400' : 'text-slate-500'}`}>
+                      <div
+                        className={`font-mono-num text-sm font-bold ${
+                          lvl > 0 ? 'text-[var(--accent-primary)]' : 'text-[var(--text-muted)]'
+                        }`}
+                      >
                         Lv.{lvl}
                       </div>
                     </div>
@@ -481,26 +608,26 @@ export function BuildAndSimSection({
               </div>
 
               {/* Why, Pros, Tradeoffs */}
-              <div className="grid grid-cols-1 gap-4 border-t border-slate-800 pt-4 md:grid-cols-3 text-xs">
+              <div className="grid grid-cols-1 gap-4 border-t border-[var(--border-subtle)] pt-4 md:grid-cols-3 text-xs">
                 <div>
-                  <h3 className="font-semibold text-slate-100">سبب التوصية</h3>
-                  <ul className="mt-2 space-y-1.5 text-slate-300 leading-relaxed list-disc pr-4">
+                  <h3 className="font-semibold text-[var(--text-primary)]">سبب التوصية</h3>
+                  <ul className="mt-2 space-y-1.5 text-[var(--text-secondary)] leading-relaxed list-disc pr-4">
                     {optimizerResult.recommended.reasons.map((r) => (
                       <li key={r}>{r}</li>
                     ))}
                   </ul>
                 </div>
                 <div>
-                  <h3 className="font-semibold text-emerald-400">المزايا المتوقعة</h3>
-                  <ul className="mt-2 space-y-1.5 text-slate-300 leading-relaxed list-disc pr-4">
+                  <h3 className="font-semibold text-emerald-700 dark:text-emerald-400">المزايا المتوقعة</h3>
+                  <ul className="mt-2 space-y-1.5 text-[var(--text-secondary)] leading-relaxed list-disc pr-4">
                     {optimizerResult.recommended.pros.map((p) => (
                       <li key={p}>{p}</li>
                     ))}
                   </ul>
                 </div>
                 <div>
-                  <h3 className="font-semibold text-rose-400">التنازلات المتوقعة</h3>
-                  <ul className="mt-2 space-y-1.5 text-slate-300 leading-relaxed list-disc pr-4">
+                  <h3 className="font-semibold text-rose-700 dark:text-rose-400">التنازلات المتوقعة</h3>
+                  <ul className="mt-2 space-y-1.5 text-[var(--text-secondary)] leading-relaxed list-disc pr-4">
                     {optimizerResult.recommended.tradeoffs.map((t) => (
                       <li key={t}>{t}</li>
                     ))}
@@ -510,17 +637,17 @@ export function BuildAndSimSection({
             </section>
 
             {/* Alternative & Custom Comparison */}
-            <section className="xl:col-span-5 rounded-xl border border-slate-800 bg-[#111827] p-6 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-4">
-                <h2 className="text-base font-bold text-slate-100">مقارنة البدائل والبناء المخصص</h2>
-                <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0B1117] p-1">
+            <section className="xl:col-span-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-4">
+                <h2 className="text-base font-bold text-[var(--text-primary)]">مقارنة البدائل والبناء المخصص</h2>
+                <div className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1">
                   <button
                     type="button"
                     onClick={() => setCompareTarget('alternative')}
                     className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                       compareTarget === 'alternative'
-                        ? 'bg-amber-500 text-slate-950'
-                        : 'text-slate-300 hover:text-white'
+                        ? 'bg-[var(--accent-primary)] text-[var(--accent-fg)]'
+                        : 'text-[var(--text-secondary)]'
                     }`}
                   >
                     البديل المقترح
@@ -530,8 +657,8 @@ export function BuildAndSimSection({
                     onClick={() => setCompareTarget('custom')}
                     className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                       compareTarget === 'custom'
-                        ? 'bg-amber-500 text-slate-950'
-                        : 'text-slate-300 hover:text-white'
+                        ? 'bg-[var(--accent-primary)] text-[var(--accent-fg)]'
+                        : 'text-[var(--text-secondary)]'
                     }`}
                   >
                     بناء مخصص
@@ -541,10 +668,10 @@ export function BuildAndSimSection({
 
               <div className="space-y-3 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-200">{comparisonBuild.nameAr}</span>
+                  <span className="font-semibold text-[var(--text-primary)]">{comparisonBuild.nameAr}</span>
                   <span
                     className={`font-mono-num font-semibold ${
-                      comparisonBuild.remainingPoints < 0 ? 'text-rose-400' : 'text-slate-400'
+                      comparisonBuild.remainingPoints < 0 ? 'text-rose-700 dark:text-rose-400' : 'text-[var(--text-muted)]'
                     }`}
                   >
                     {comparisonBuild.spentPoints} / {comparisonBuild.totalPoints} نقطة
@@ -556,68 +683,67 @@ export function BuildAndSimSection({
                     <button
                       type="button"
                       onClick={copyRecommendedToCustom}
-                      className="text-amber-400 hover:text-amber-300 underline underline-offset-2"
+                      className="text-[var(--accent-primary)] underline underline-offset-2"
                     >
                       نسخ التوصية للبناء المخصص وتعديلها
                     </button>
                     {comparisonBuild.remainingPoints < 0 && (
-                      <span className="text-rose-400">تجاوزت ميزانية النقاط المتاحة!</span>
+                      <span className="text-rose-700 dark:text-rose-400">تجاوزت ميزانية النقاط المتاحة!</span>
                     )}
                   </div>
                 )}
 
-                {/* Comparison Metrics Table */}
-                <table className="w-full text-right text-xs border-t border-slate-800">
+                <table className="w-full text-right text-xs border-t border-[var(--border-subtle)]">
                   <thead>
-                    <tr className="border-b border-slate-800 text-slate-400">
+                    <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
                       <th className="py-2 font-medium">المؤشر التقديري</th>
                       <th className="py-2 font-medium">الموصى به</th>
                       <th className="py-2 font-medium">المقارن</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/70 font-mono-num">
+                  <tbody className="divide-y divide-[var(--border-subtle)] font-mono-num">
                     <tr>
-                      <td className="py-2 font-sans text-slate-300">نطاق الدمج اليومي</td>
-                      <td className="py-2 text-amber-400">
+                      <td className="py-2 font-sans text-[var(--text-secondary)]">نطاق الدمج اليومي</td>
+                      <td className="py-2 text-[var(--accent-primary)]">
                         {formatCompactNumber(optimizerResult.recommended.metrics.dailyDamageMax)}
                       </td>
-                      <td className="py-2 text-slate-200">
+                      <td className="py-2 text-[var(--text-primary)]">
                         {formatCompactNumber(comparisonBuild.metrics.dailyDamageMax)}
                       </td>
                     </tr>
                     <tr>
-                      <td className="py-2 font-sans text-slate-300">الإنتاج اليومي (PP)</td>
-                      <td className="py-2 text-emerald-400">
+                      <td className="py-2 font-sans text-[var(--text-secondary)]">الإنتاج اليومي (PP)</td>
+                      <td className="py-2 text-emerald-700 dark:text-emerald-400">
                         {formatExactNumber(optimizerResult.recommended.metrics.dailyProductionMax)}
                       </td>
-                      <td className="py-2 text-slate-200">
+                      <td className="py-2 text-[var(--text-primary)]">
                         {formatExactNumber(comparisonBuild.metrics.dailyProductionMax)}
                       </td>
                     </tr>
                     <tr>
-                      <td className="py-2 font-sans text-slate-300">الحد الأقصى للشركات</td>
-                      <td className="py-2 text-slate-200">
+                      <td className="py-2 font-sans text-[var(--text-secondary)]">الحد الأقصى للشركات</td>
+                      <td className="py-2 text-[var(--text-primary)]">
                         {optimizerResult.recommended.metrics.maxCompanies}
                       </td>
-                      <td className="py-2 text-slate-200">
+                      <td className="py-2 text-[var(--text-primary)]">
                         {comparisonBuild.metrics.maxCompanies}
                       </td>
                     </tr>
                     <tr>
-                      <td className="py-2 font-sans text-slate-300">الحد الأقصى للعمال</td>
-                      <td className="py-2 text-slate-200">
+                      <td className="py-2 font-sans text-[var(--text-secondary)]">الحد الأقصى للعمال</td>
+                      <td className="py-2 text-[var(--text-primary)]">
                         {optimizerResult.recommended.metrics.maxManagedWorkers}
                       </td>
-                      <td className="py-2 text-slate-200">
+                      <td className="py-2 text-[var(--text-primary)]">
                         {comparisonBuild.metrics.maxManagedWorkers}
                       </td>
                     </tr>
                     <tr>
-                      <td className="py-2 font-sans text-slate-300">فرصة الغنائم</td>
-                      <td className="py-2 text-slate-200">
+                      <td className="py-2 font-sans text-[var(--text-secondary)]">فرصة الغنائم</td>
+                      <td className="py-2 text-[var(--text-primary)]">
                         {optimizerResult.recommended.metrics.lootChancePercent}%
                       </td>
-                      <td className="py-2 text-slate-200">
+                      <td className="py-2 text-[var(--text-primary)]">
                         {comparisonBuild.metrics.lootChancePercent}%
                       </td>
                     </tr>
@@ -626,33 +752,30 @@ export function BuildAndSimSection({
               </div>
 
               {compareTarget === 'custom' ? (
-                <div className="max-h-72 overflow-y-auto space-y-2 border-t border-slate-800 pt-3">
+                <div className="max-h-72 overflow-y-auto space-y-2 border-t border-[var(--border-subtle)] pt-3">
                   {ALL_SKILL_KEYS.map((key) => {
                     const def = SKILL_DEFINITIONS[key];
                     const lvl = customSkills[key];
                     return (
-                      <div
-                        key={key}
-                        className="flex items-center justify-between gap-2 text-xs"
-                      >
-                        <span className="text-slate-300 truncate">{def.labelAr}</span>
+                      <div key={key} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-[var(--text-secondary)] truncate">{def.labelAr}</span>
                         <div className="flex items-center gap-2 shrink-0">
                           <button
                             type="button"
                             aria-label={`إنقاص ${def.labelAr}`}
                             onClick={() => updateCustomSkill(key, lvl - 1)}
-                            className="h-7 w-7 rounded border border-slate-700 bg-[#0B1117] text-slate-200 hover:border-slate-500"
+                            className="h-7 w-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                           >
                             -
                           </button>
-                          <span className="w-8 text-center font-mono-num font-bold text-slate-100">
+                          <span className="w-8 text-center font-mono-num font-bold text-[var(--text-primary)]">
                             {lvl}
                           </span>
                           <button
                             type="button"
                             aria-label={`زيادة ${def.labelAr}`}
                             onClick={() => updateCustomSkill(key, lvl + 1)}
-                            className="h-7 w-7 rounded border border-slate-700 bg-[#0B1117] text-slate-200 hover:border-slate-500"
+                            className="h-7 w-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                           >
                             +
                           </button>
@@ -662,13 +785,13 @@ export function BuildAndSimSection({
                   })}
                 </div>
               ) : (
-                <div className="border-t border-slate-800 pt-3 text-xs space-y-2">
-                  <p className="font-semibold text-slate-200">توزيع البديل المقترح:</p>
+                <div className="border-t border-[var(--border-subtle)] pt-3 text-xs space-y-2">
+                  <p className="font-semibold text-[var(--text-primary)]">توزيع البديل المقترح:</p>
                   <div className="grid grid-cols-2 gap-2">
                     {ALL_SKILL_KEYS.filter((k) => optimizerResult.alternative.skills[k] > 0).map((k) => (
-                      <div key={k} className="flex justify-between text-slate-300">
+                      <div key={k} className="flex justify-between text-[var(--text-secondary)]">
                         <span className="truncate">{SKILL_DEFINITIONS[k].labelAr.split('(')[0]}</span>
-                        <span className="font-mono-num text-amber-400">
+                        <span className="font-mono-num text-[var(--accent-primary)]">
                           Lv.{optimizerResult.alternative.skills[k]}
                         </span>
                       </div>
@@ -679,10 +802,12 @@ export function BuildAndSimSection({
             </section>
           </div>
 
-          {/* Calculation Rules & Assumptions Transparency Box (PDF Requirement) */}
-          <section className="rounded-xl border border-slate-800 bg-[#0F172A] p-5 text-xs">
-            <h3 className="font-semibold text-slate-200">قواعد الحساب والافتراضات التقديرية (شفافية النموذج)</h3>
-            <ul className="mt-2 space-y-1 text-slate-400 list-disc pr-4">
+          {/* Calculation Rules & Assumptions Transparency Box */}
+          <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 text-xs">
+            <h3 className="font-semibold text-[var(--text-primary)]">
+              قواعد الحساب والافتراضات التقديرية (شفافية النموذج)
+            </h3>
+            <ul className="mt-2 space-y-1 text-[var(--text-muted)] list-disc pr-4">
               {optimizerResult.assumptions.map((a) => (
                 <li key={a}>{a}</li>
               ))}
@@ -691,164 +816,20 @@ export function BuildAndSimSection({
         </div>
       )}
 
-      {subView === 'combatSim' && (
-        <section className="rounded-xl border border-slate-800 bg-[#111827] p-6 space-y-6">
-          <div>
-            <h2 className="text-lg font-bold text-slate-100">محاكي المعركة والكبسولة (Combat & Pill Simulator)</h2>
-            <p className="mt-1 text-xs text-slate-400">
-              احسب الضرر المتوقع للضربة الواحدة والدمج اليومي وتكلفة الطعام والكبسولات بناءً على عتادك الحالي.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5 text-xs">
-            <div>
-              <label htmlFor="sim-base" className="block text-slate-300">هجوم المهارة (Attack)</label>
-              <input
-                id="sim-base"
-                type="number"
-                value={simBaseAttack}
-                onChange={(e) => setSimBaseAttack(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
-              />
-            </div>
-            <div>
-              <label htmlFor="sim-weapon" className="block text-slate-300">قوة السلاح</label>
-              <input
-                id="sim-weapon"
-                type="number"
-                value={simWeaponAttack}
-                onChange={(e) => setSimWeaponAttack(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
-              />
-            </div>
-            <div>
-              <label htmlFor="sim-ammo" className="block text-slate-300">بونص الذخيرة (%)</label>
-              <input
-                id="sim-ammo"
-                type="number"
-                value={simAmmoBonus}
-                onChange={(e) => setSimAmmoBonus(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
-              />
-            </div>
-            <div>
-              <label htmlFor="sim-pill" className="block text-slate-300">بونص الكبسولة (%)</label>
-              <input
-                id="sim-pill"
-                type="number"
-                value={simPillBoost}
-                onChange={(e) => setSimPillBoost(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
-              />
-            </div>
-            <div>
-              <label htmlFor="sim-crit-c" className="block text-slate-300">نسبة الحرجة (%)</label>
-              <input
-                id="sim-crit-c"
-                type="number"
-                value={simCritChance}
-                onChange={(e) => setSimCritChance(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
-              />
-            </div>
-            <div>
-              <label htmlFor="sim-crit-d" className="block text-slate-300">ضرر الحرجة (%)</label>
-              <input
-                id="sim-crit-d"
-                type="number"
-                value={simCritDamage}
-                onChange={(e) => setSimCritDamage(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
-              />
-            </div>
-            <div>
-              <label htmlFor="sim-prec" className="block text-slate-300">الدقة (%)</label>
-              <input
-                id="sim-prec"
-                type="number"
-                value={simPrecision}
-                onChange={(e) => setSimPrecision(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
-              />
-            </div>
-            <div>
-              <label htmlFor="sim-hunger" className="block text-slate-300">سعة الجوع</label>
-              <input
-                id="sim-hunger"
-                type="number"
-                value={simHungerPool}
-                onChange={(e) => setSimHungerPool(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
-              />
-            </div>
-            <div>
-              <label htmlFor="sim-food-p" className="block text-slate-300">سعر الطعام التقديري</label>
-              <input
-                id="sim-food-p"
-                type="number"
-                step="0.5"
-                value={simFoodPrice}
-                onChange={(e) => setSimFoodPrice(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
-              />
-            </div>
-            <div>
-              <label htmlFor="sim-pill-p" className="block text-slate-300">سعر الكبسولة التقديري</label>
-              <input
-                id="sim-pill-p"
-                type="number"
-                step="1"
-                value={simPillPrice}
-                onChange={(e) => setSimPillPrice(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4 rounded-xl border border-slate-800 bg-[#0B1117] p-5 sm:grid-cols-4 text-xs">
-            <div>
-              <span className="text-slate-400">متوسط الضربة الواحدة</span>
-              <div className="mt-1 font-mono-num text-lg font-bold text-amber-400">
-                {formatExactNumber(simResult.avgHit)}
-              </div>
-              <div className="font-mono-num text-[11px] text-slate-500">
-                أدنى {formatExactNumber(simResult.minHit)} · أقصى حرجة {formatExactNumber(simResult.maxHit)}
-              </div>
-            </div>
-            <div>
-              <span className="text-slate-400">نطاق الدمج اليومي التقديري</span>
-              <div className="mt-1 font-mono-num text-lg font-bold text-slate-100">
-                {formatCompactNumber(simResult.dailyDmgLow)} – {formatCompactNumber(simResult.dailyDmgHigh)}
-              </div>
-            </div>
-            <div>
-              <span className="text-slate-400">الضربات / دورات الكبسولة</span>
-              <div className="mt-1 font-mono-num text-lg font-bold text-emerald-400">
-                {simResult.totalDailyHits} ضربة ({simResult.pillCycles} كبسولة)
-              </div>
-            </div>
-            <div>
-              <span className="text-slate-400">التكلفة اليومية التقديرية</span>
-              <div className="mt-1 font-mono-num text-lg font-bold text-rose-400">
-                {simResult.dailyCost} عملة
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-
       {subView === 'companyRoi' && (
-        <section className="rounded-xl border border-slate-800 bg-[#111827] p-6 space-y-6">
+        <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 space-y-6">
           <div>
-            <h2 className="text-lg font-bold text-slate-100">حاسبة أرباح الشركات والعمال (Company & Workforce ROI)</h2>
-            <p className="mt-1 text-xs text-slate-400">
+            <h2 className="text-lg font-bold text-[var(--text-primary)]">
+              حاسبة أرباح الشركات والعمال (Company & Workforce ROI)
+            </h2>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
               احسب صافي الربح اليومي ونقطة التعادل للأجور بناءً على عدد الشركات والعمال ومكافأة المورد.
             </p>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 text-xs">
             <div>
-              <label htmlFor="roi-comp" className="block text-slate-300">عدد الشركات</label>
+              <label htmlFor="roi-comp" className="block text-[var(--text-secondary)]">عدد الشركات</label>
               <input
                 id="roi-comp"
                 type="number"
@@ -856,11 +837,11 @@ export function BuildAndSimSection({
                 max={12}
                 value={roiCompanies}
                 onChange={(e) => setRoiCompanies(Math.max(1, Number(e.target.value)))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
+                className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-[var(--text-primary)]"
               />
             </div>
             <div>
-              <label htmlFor="roi-workers" className="block text-slate-300">عدد العمال بكل شركة</label>
+              <label htmlFor="roi-workers" className="block text-[var(--text-secondary)]">عدد العمال بكل شركة</label>
               <input
                 id="roi-workers"
                 type="number"
@@ -868,45 +849,45 @@ export function BuildAndSimSection({
                 max={12}
                 value={roiWorkersPerCompany}
                 onChange={(e) => setRoiWorkersPerCompany(Math.max(0, Number(e.target.value)))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
+                className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-[var(--text-primary)]"
               />
             </div>
             <div>
-              <label htmlFor="roi-wage" className="block text-slate-300">أجر العامل اليومي</label>
+              <label htmlFor="roi-wage" className="block text-[var(--text-secondary)]">أجر العامل اليومي</label>
               <input
                 id="roi-wage"
                 type="number"
                 step="0.5"
                 value={roiWorkerWage}
                 onChange={(e) => setRoiWorkerWage(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
+                className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-[var(--text-primary)]"
               />
             </div>
             <div>
-              <label htmlFor="roi-price" className="block text-slate-300">سعر وحدة الإنتاج بالسوق</label>
+              <label htmlFor="roi-price" className="block text-[var(--text-secondary)]">سعر وحدة الإنتاج بالسوق</label>
               <input
                 id="roi-price"
                 type="number"
                 step="0.01"
                 value={roiUnitMarketPrice}
                 onChange={(e) => setRoiUnitMarketPrice(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
+                className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-[var(--text-primary)]"
               />
             </div>
             <div>
-              <label htmlFor="roi-dep" className="block text-slate-300">مكافأة المورد (%)</label>
+              <label htmlFor="roi-dep" className="block text-[var(--text-secondary)]">مكافأة المورد (%)</label>
               <select
                 id="roi-dep"
                 value={roiDepositBonus}
                 onChange={(e) => setRoiDepositBonus(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
+                className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-[var(--text-primary)]"
               >
                 <option value={0}>0%</option>
                 <option value={30}>30%</option>
               </select>
             </div>
             <div>
-              <label htmlFor="roi-mgmt" className="block text-slate-300">مستوى مهارة الإدارة</label>
+              <label htmlFor="roi-mgmt" className="block text-[var(--text-secondary)]">مستوى مهارة الإدارة</label>
               <input
                 id="roi-mgmt"
                 type="number"
@@ -914,43 +895,43 @@ export function BuildAndSimSection({
                 max={10}
                 value={roiManagementLevel}
                 onChange={(e) => setRoiManagementLevel(Math.max(0, Math.min(10, Number(e.target.value))))}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0B1117] px-3 py-2 font-mono-num text-slate-100"
+                className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-[var(--text-primary)]"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 rounded-xl border border-slate-800 bg-[#0B1117] p-5 sm:grid-cols-4 text-xs">
+          <div className="grid grid-cols-2 gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 sm:grid-cols-4 text-xs">
             <div>
-              <span className="text-slate-400">إجمالي الإنتاج اليومي (PP)</span>
-              <div className="mt-1 font-mono-num text-lg font-bold text-slate-100">
+              <span className="text-[var(--text-muted)]">إجمالي الإنتاج اليومي (PP)</span>
+              <div className="mt-1 font-mono-num text-lg font-bold text-[var(--text-primary)]">
                 {formatExactNumber(roiResult.dailyPP)}
               </div>
-              <div className="font-mono-num text-[11px] text-slate-500">
+              <div className="font-mono-num text-[11px] text-[var(--text-muted)]">
                 إجمالي العمال: {roiResult.totalWorkers}
               </div>
             </div>
             <div>
-              <span className="text-slate-400">إيراد السوق التقديري</span>
-              <div className="mt-1 font-mono-num text-lg font-bold text-emerald-400">
+              <span className="text-[var(--text-muted)]">إيراد السوق التقديري</span>
+              <div className="mt-1 font-mono-num text-lg font-bold text-emerald-700 dark:text-emerald-400">
                 {roiResult.grossRevenue} عملة
               </div>
             </div>
             <div>
-              <span className="text-slate-400">تكلفة أجور العمال</span>
-              <div className="mt-1 font-mono-num text-lg font-bold text-rose-400">
+              <span className="text-[var(--text-muted)]">تكلفة أجور العمال</span>
+              <div className="mt-1 font-mono-num text-lg font-bold text-rose-700 dark:text-rose-400">
                 {roiResult.totalWages} عملة
               </div>
             </div>
             <div>
-              <span className="text-slate-400">صافي الربح اليومي التقديري</span>
+              <span className="text-[var(--text-muted)]">صافي الربح اليومي التقديري</span>
               <div
                 className={`mt-1 font-mono-num text-lg font-bold ${
-                  roiResult.netProfit >= 0 ? 'text-amber-400' : 'text-rose-400'
+                  roiResult.netProfit >= 0 ? 'text-[var(--accent-primary)]' : 'text-rose-700 dark:text-rose-400'
                 }`}
               >
                 {roiResult.netProfit} عملة
               </div>
-              <div className="font-mono-num text-[11px] text-slate-500">
+              <div className="font-mono-num text-[11px] text-[var(--text-muted)]">
                 سعر التعادل: {roiResult.breakEvenPrice} / PP
               </div>
             </div>
