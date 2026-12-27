@@ -1,0 +1,6 @@
+{
+  "name": "War 7ayawi",
+  "description": "منصة عربية لتحليلات مجتمع WarEra — العراق والتحالف والدول الحليفة والجبهات وحاسبة البناء الذكية",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
