@@ -1934,9 +1934,35 @@ ${contextLines.join('\n')}`;
     });
   } else {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
     });
+
+    // When HMR is disabled in Cloud Run / AI Studio iframe, prevent @vite/client
+    // from attempting a WebSocket connection that closes before opening.
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) {
+          next();
+          return;
+        }
+        const patched = result.code
+          .replace('transport.connect(createHMRHandler(handleMessage));', '/* hmr websocket disabled */;')
+          .replace('transport.connect(createHMRHandler(handleMessage))', '/* hmr websocket disabled */')
+          .replace('this.transport.send(payload).catch((err) => {', 'return; this.transport.send(payload).catch((err) => {')
+          .replace('ws.send(JSON.stringify(data))', 'ws?.send(JSON.stringify(data))');
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.send(patched);
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   }
 
