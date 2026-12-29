@@ -36,32 +36,32 @@ export const WEAPON_CATALOG: WeaponSpec[] = [
 
 export const HELMET_TIERS: ArmorSlotSpec[] = [
   { tier: 0, labelAr: 'بدون خوذة', rarity: 'none', statMin: 0, statMax: 0 },
-  { tier: 1, labelAr: 'خوذة T1 (شائع)', rarity: 'common', statMin: 1, statMax: 15 },
-  { tier: 2, labelAr: 'خوذة T2 (غير شائع)', rarity: 'uncommon', statMin: 16, statMax: 30 },
-  { tier: 3, labelAr: 'خوذة T3 (نادر)', rarity: 'rare', statMin: 31, statMax: 50 },
-  { tier: 4, labelAr: 'خوذة T4 (ملحمي)', rarity: 'epic', statMin: 71, statMax: 90 },
-  { tier: 5, labelAr: 'خوذة T5 (أسطوري)', rarity: 'legendary', statMin: 91, statMax: 110 },
-  { tier: 6, labelAr: 'خوذة T6 (خرافي)', rarity: 'mythic', statMin: 121, statMax: 150 },
+  { tier: 1, labelAr: 'خوذة عادي', rarity: 'common', statMin: 1, statMax: 15 },
+  { tier: 2, labelAr: 'خوذة غير شائع', rarity: 'uncommon', statMin: 16, statMax: 30 },
+  { tier: 3, labelAr: 'خوذة نادر', rarity: 'rare', statMin: 31, statMax: 50 },
+  { tier: 4, labelAr: 'خوذة ملحمي', rarity: 'epic', statMin: 71, statMax: 90 },
+  { tier: 5, labelAr: 'خوذة أسطوري', rarity: 'legendary', statMin: 91, statMax: 110 },
+  { tier: 6, labelAr: 'خوذة خرافي', rarity: 'mythic', statMin: 121, statMax: 150 },
 ];
 
 export const CHEST_PANTS_TIERS: ArmorSlotSpec[] = [
   { tier: 0, labelAr: 'بدون درع', rarity: 'none', statMin: 0, statMax: 0 },
-  { tier: 1, labelAr: 'T1 (شائع)', rarity: 'common', statMin: 1, statMax: 5 },
-  { tier: 2, labelAr: 'T2 (غير شائع)', rarity: 'uncommon', statMin: 6, statMax: 10 },
-  { tier: 3, labelAr: 'T3 (نادر)', rarity: 'rare', statMin: 11, statMax: 15 },
-  { tier: 4, labelAr: 'T4 (ملحمي)', rarity: 'epic', statMin: 21, statMax: 30 },
-  { tier: 5, labelAr: 'T5 (أسطوري)', rarity: 'legendary', statMin: 36, statMax: 50 },
-  { tier: 6, labelAr: 'T6 (خرافي)', rarity: 'mythic', statMin: 56, statMax: 70 },
+  { tier: 1, labelAr: 'عادي', rarity: 'common', statMin: 1, statMax: 5 },
+  { tier: 2, labelAr: 'غير شائع', rarity: 'uncommon', statMin: 6, statMax: 10 },
+  { tier: 3, labelAr: 'نادر', rarity: 'rare', statMin: 11, statMax: 15 },
+  { tier: 4, labelAr: 'ملحمي', rarity: 'epic', statMin: 21, statMax: 30 },
+  { tier: 5, labelAr: 'أسطوري', rarity: 'legendary', statMin: 36, statMax: 50 },
+  { tier: 6, labelAr: 'خرافي', rarity: 'mythic', statMin: 56, statMax: 70 },
 ];
 
 export const BOOTS_GLOVES_TIERS: ArmorSlotSpec[] = [
   { tier: 0, labelAr: 'بدون قطعة', rarity: 'none', statMin: 0, statMax: 0 },
-  { tier: 1, labelAr: 'T1 (شائع)', rarity: 'common', statMin: 1, statMax: 5 },
-  { tier: 2, labelAr: 'T2 (غير شائع)', rarity: 'uncommon', statMin: 6, statMax: 10 },
-  { tier: 3, labelAr: 'T3 (نادر)', rarity: 'rare', statMin: 11, statMax: 15 },
-  { tier: 4, labelAr: 'T4 (ملحمي)', rarity: 'epic', statMin: 21, statMax: 25 },
-  { tier: 5, labelAr: 'T5 (أسطوري)', rarity: 'legendary', statMin: 31, statMax: 40 },
-  { tier: 6, labelAr: 'T6 (خرافي)', rarity: 'mythic', statMin: 51, statMax: 60 },
+  { tier: 1, labelAr: 'عادي', rarity: 'common', statMin: 1, statMax: 5 },
+  { tier: 2, labelAr: 'غير شائع', rarity: 'uncommon', statMin: 6, statMax: 10 },
+  { tier: 3, labelAr: 'نادر', rarity: 'rare', statMin: 11, statMax: 15 },
+  { tier: 4, labelAr: 'ملحمي', rarity: 'epic', statMin: 21, statMax: 25 },
+  { tier: 5, labelAr: 'أسطوري', rarity: 'legendary', statMin: 31, statMax: 40 },
+  { tier: 6, labelAr: 'خرافي', rarity: 'mythic', statMin: 51, statMax: 60 },
 ];
 
 export const AMMO_CATALOG: Array<{ code: AmmoCode; labelAr: string; bonusPercent: number; defaultPrice: number }> = [

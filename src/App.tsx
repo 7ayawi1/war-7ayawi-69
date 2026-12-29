@@ -4,11 +4,20 @@ import { OverviewSection } from './components/OverviewSection';
 import { CountriesSection } from './components/CountriesSection';
 import { FrontsAndMusSection } from './components/FrontsAndMusSection';
 import { RankingsSection } from './components/RankingsSection';
+import { EconomyMarketSection } from './components/EconomyMarketSection';
+import { PoliticsPressSection } from './components/PoliticsPressSection';
 import { CombatSimulatorSection } from './components/CombatSimulatorSection';
 import { BuildAndSimSection } from './components/BuildAndSimSection';
 import { WarBlueprintSection } from './components/WarBlueprintSection';
-import type { CitizenSnapshot, OverviewPayload } from './types/warera';
+import { MuLeaguesSection } from './components/MuLeaguesSection';
+import { AiAdvisorPanel } from './components/AiAdvisorPanel';
+import type { AiAdvisorMode, CitizenSnapshot, OverviewPayload, UnifiedPlayerProfile } from './types/warera';
 import { formatTimeArabic } from './lib/formatters';
+import {
+  citizenToUnifiedProfile,
+  loadUnifiedProfile,
+  saveUnifiedProfile,
+} from './lib/playerProfile';
 
 const THEME_STORAGE_KEY = 'war7ayawi_theme';
 
@@ -33,6 +42,10 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [selectedCountryId, setSelectedCountryId] = useState<string | null>(null);
   const [importedCitizen, setImportedCitizen] = useState<CitizenSnapshot | null>(null);
+  const [unifiedProfile, setUnifiedProfile] = useState<UnifiedPlayerProfile>(loadUnifiedProfile);
+  const [selectedMuIdForFronts, setSelectedMuIdForFronts] = useState<string | null>(null);
+  const [advisorMode, setAdvisorMode] = useState<AiAdvisorMode>('muLeague');
+  const [advisorQuestion, setAdvisorQuestion] = useState<string>('');
 
   useEffect(() => {
     const root = document.documentElement;
@@ -73,6 +86,11 @@ export default function App() {
     void loadOverview(false);
   }, [loadOverview]);
 
+  function handleUpdateProfile(next: UnifiedPlayerProfile) {
+    setUnifiedProfile(next);
+    saveUnifiedProfile(next);
+  }
+
   function handleInspectCountry(countryId: string) {
     setSelectedCountryId(countryId);
     setActiveTab('countries');
@@ -80,7 +98,19 @@ export default function App() {
 
   function handleOpenBuilderForCitizen(citizen: CitizenSnapshot) {
     setImportedCitizen(citizen);
+    handleUpdateProfile(citizenToUnifiedProfile(citizen, unifiedProfile));
     setActiveTab('builder');
+  }
+
+  function handleOpenAiAdvisor(mode: AiAdvisorMode, presetQuestion?: string) {
+    setAdvisorMode(mode);
+    setAdvisorQuestion(presetQuestion ?? '');
+    setActiveTab('advisor');
+  }
+
+  function handleInspectMuMembers(muId: string) {
+    setSelectedMuIdForFronts(muId);
+    setActiveTab('fronts');
   }
 
   const sourceBadgeLabel =
@@ -147,6 +177,8 @@ export default function App() {
           {activeTab === 'overview' && (
             <OverviewSection
               data={overview}
+              unifiedProfile={unifiedProfile}
+              onUpdateProfile={handleUpdateProfile}
               onInspectCountry={handleInspectCountry}
               onOpenBuilderForCitizen={handleOpenBuilderForCitizen}
               onNavigateTab={setActiveTab}
@@ -157,7 +189,10 @@ export default function App() {
             <CountriesSection
               countries={overview.countries}
               allianceName={overview.alliance.name}
+              allianceMemberCount={overview.alliance.memberCount}
+              alliesCount={overview.alliesCount}
               activeFronts={overview.activeFronts}
+              allianceStrategicResources={overview.allianceStrategicResources}
               selectedCountryId={selectedCountryId}
               onSelectCountry={setSelectedCountryId}
             />
@@ -166,8 +201,20 @@ export default function App() {
           {activeTab === 'fronts' && (
             <FrontsAndMusSection
               activeFronts={overview.activeFronts}
+              lootOpportunities={overview.lootOpportunities}
               topMus={overview.topWeeklyMus}
+              overview={overview}
+              initialMuId={selectedMuIdForFronts}
+              onClearInitialMuId={() => setSelectedMuIdForFronts(null)}
               onOpenBuilderForCitizen={handleOpenBuilderForCitizen}
+              onOpenAiAdvisor={handleOpenAiAdvisor}
+            />
+          )}
+
+          {activeTab === 'leagues' && (
+            <MuLeaguesSection
+              onOpenAiAdvisor={handleOpenAiAdvisor}
+              onInspectMuMembers={handleInspectMuMembers}
             />
           )}
 
@@ -182,14 +229,31 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'economy' && <EconomyMarketSection overview={overview} />}
+
+          {activeTab === 'politics' && <PoliticsPressSection overview={overview} />}
+
           {activeTab === 'combatSim' && (
-            <CombatSimulatorSection importedCitizen={importedCitizen} />
+            <CombatSimulatorSection
+              importedCitizen={importedCitizen}
+              unifiedProfile={unifiedProfile}
+            />
           )}
 
           {activeTab === 'builder' && (
             <BuildAndSimSection
               importedCitizen={importedCitizen}
+              unifiedProfile={unifiedProfile}
               onClearImported={() => setImportedCitizen(null)}
+            />
+          )}
+
+          {activeTab === 'advisor' && (
+            <AiAdvisorPanel
+              overview={overview}
+              initialMode={advisorMode}
+              initialQuestion={advisorQuestion}
+              unifiedProfile={unifiedProfile}
             />
           )}
 

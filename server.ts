@@ -5,26 +5,78 @@ import path from 'path';
 import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import type {
+  AiAdvisorMode,
   AllianceSummary,
   BattleFront,
   CitizenSnapshot,
+  CoalitionRolesPayload,
   CountrySummary,
+  GovernmentLeader,
+  GovernmentSnapshot,
+  MarketIntelligencePayload,
+  MarketOrderbookItem,
+  MuLeagueEntry,
+  MuLeaguesPayload,
   MuSummary,
   OverviewPayload,
+  PastBattleRecord,
+  PoliticalPartyInfo,
+  PoliticsArchivePayload,
+  PoliticsTimelineEntry,
   SkillKey,
+  TimeMachinePoint,
+  WarHistoryPayload,
 } from './src/types/warera.ts';
+import {
+  buildCoalitionRolesPayload,
+  type ScannedRoleCitizen,
+} from './src/lib/coalitionRoles.ts';
 import {
   analyzePillReadiness,
   classifyCitizenPlaystyle,
   summarizePillReadiness,
   summarizeRoleBreakdown,
 } from './src/lib/wareraMath.ts';
+import {
+  buildCountryMetricPercentiles,
+  buildLevelBuckets,
+  buildMuTransferRecommendations,
+  buildRankingNeighbors,
+  buildTopDamageMakers,
+  classifyMuTier,
+  DEFAULT_MU_TIER_THRESHOLDS,
+  extractLootOpportunities,
+  getDormMaxMembers,
+  getHqBonusPercent,
+  summarizeRoleBreakdownWithLeveling,
+  summarizeStrategicResources,
+} from './src/lib/muLeagues.ts';
 import { getCountryNameAr } from './src/lib/countryNamesAr.ts';
 import { buildDemoOverviewPayload } from './src/lib/demoData.ts';
 
 const WARERA_BASE = 'https://api2.warera.io/trpc';
 const IRAQ_ID = '683ddd2c24b5a2e114af15c3';
-const CACHE_TTL_MS = 90_000;
+const DIMEO_ID = '698c31a3ac44388ff13ea32a';
+const CACHE_TTL_MS = 180_000;
+const LEAGUES_CACHE_TTL_MS = 300_000;
+
+// Verified live MU IDs for Iraq, Lebanon (United Iraqi Force), and Oman (DiMeo)
+// supplemented dynamically via mu.getManyPaginated search calls.
+const CURATED_REGIONAL_MU_IDS = [
+  '68c5e3a9b762d7b2c0611882', // United Iraqi Force (Lebanon, stateArmy, Master)
+  '698c31a3ac44388ff13ea32a', // DiMeo (Oman, Diamond)
+  '6a6787cfedbb5b90c62b1e78', // storm division (Iraq, stateArmy)
+  '68b974d6c651a66b2ddf12f3', // Ordinanza (Iraq, stateArmy)
+  '69a3817db3997f58ff8213cc', // Iraqi Force 6.9 (Iraq)
+  '698c150574831a9507811709', // Band of the Hawk (Iraq)
+  '697bb3ab31ca5e2674b4256c', // Raven (Iraq)
+  '6b11697bfc3b965ceaf3987b', // Lebanon Liberation (Lebanon)
+  '6b2f2846af406b3cd919bb76', // IRAQ ELITE (Iraq)
+  '6b2166e27025ecc4d67ecca7', // IRAQI (Iraq)
+  '6b2716e8a4fa14d89a1a7333', // Iraqi Grave Forces (Iraq)
+  '6b1cb7aa3efcd3dfb1739a16', // United Maysan Forces (Iraq)
+];
+const REGIONAL_CODES = new Set(['iq', 'lb', 'om', 'sa']);
 
 interface CacheEntry<T> {
   expiresAt: number;
@@ -33,30 +85,111 @@ interface CacheEntry<T> {
 
 const memoryCache = new Map<string, CacheEntry<unknown>>();
 
-async function trpcGet<T>(procedure: string, input?: unknown, timeoutMs = 8000): Promise<T> {
+async function trpcGet<T>(procedure: string, input?: unknown, timeoutMs = 8000, retries = 2): Promise<T> {
   const url =
     input === undefined
       ? `${WARERA_BASE}/${procedure}`
       : `${WARERA_BASE}/${procedure}?input=${encodeURIComponent(JSON.stringify(input))}`;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: { Accept: 'application/json' },
-    });
-    if (!res.ok) {
-      throw new Error(`WarEra API ${procedure} failed with HTTP ${res.status}`);
+  let lastErr: Error | null = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      });
+      if (res.status === 429 && attempt < retries) {
+        await new Promise((r) => setTimeout(r, 650 * (attempt + 1)));
+        continue;
+      }
+      if (!res.ok) {
+        throw new Error(`WarEra API ${procedure} failed with HTTP ${res.status}`);
+      }
+      const json = (await res.json()) as { result?: { data?: T } };
+      if (!json.result || json.result.data === undefined) {
+        throw new Error(`WarEra API ${procedure} returned empty payload`);
+      }
+      return json.result.data;
+    } catch (err) {
+      lastErr = err as Error;
+      if (attempt < retries && /429|fetch failed|abort/i.test(lastErr.message)) {
+        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+        continue;
+      }
+      throw lastErr;
+    } finally {
+      clearTimeout(timer);
     }
-    const json = (await res.json()) as { result?: { data?: T } };
-    if (!json.result || json.result.data === undefined) {
-      throw new Error(`WarEra API ${procedure} returned empty payload`);
-    }
-    return json.result.data;
-  } finally {
-    clearTimeout(timer);
   }
+  throw lastErr ?? new Error(`WarEra API ${procedure} failed`);
+}
+
+async function trpcBatchGet<T = any>(
+  calls: Array<{ procedure: string; input?: unknown }>,
+  timeoutMs = 10000,
+  retries = 2
+): Promise<Array<T | null>> {
+  if (calls.length === 0) return [];
+  const procs = calls.map((c) => c.procedure).join(',');
+  const inputObj: Record<string, unknown> = {};
+  calls.forEach((c, idx) => {
+    inputObj[String(idx)] = c.input ?? {};
+  });
+  const url = `${WARERA_BASE}/${procs}?batch=1&input=${encodeURIComponent(JSON.stringify(inputObj))}`;
+
+  let lastErr: Error | null = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      });
+      if (res.status === 429 && attempt < retries) {
+        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+        continue;
+      }
+      if (!res.ok) {
+        throw new Error(`WarEra batch API failed with HTTP ${res.status}`);
+      }
+      const json = (await res.json()) as Array<{ result?: { data?: T } }>;
+      if (!Array.isArray(json)) return calls.map(() => null);
+      return calls.map((_, idx) => json[idx]?.result?.data ?? null);
+    } catch (err) {
+      lastErr = err as Error;
+      if (attempt < retries && /429|fetch failed|abort/i.test(lastErr.message)) {
+        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+        continue;
+      }
+      throw lastErr;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastErr ?? new Error('WarEra batch API failed');
+}
+
+async function getCountriesRawCached(): Promise<any[]> {
+  const key = 'raw:countries';
+  const cached = memoryCache.get(key) as CacheEntry<any[]> | undefined;
+  if (cached && cached.expiresAt > Date.now()) return cached.data;
+  const data = await trpcGet<any[]>('country.getAllCountries');
+  memoryCache.set(key, { data, expiresAt: Date.now() + 180_000 });
+  return data;
+}
+
+async function getMuWeeklyRankingCached(): Promise<{ tierValues?: any; count?: number; items?: any[] }> {
+  const key = 'raw:muWeeklyRank';
+  const cached = memoryCache.get(key) as CacheEntry<{ tierValues?: any; count?: number; items?: any[] }> | undefined;
+  if (cached && cached.expiresAt > Date.now()) return cached.data;
+  const data = await trpcGet<{ tierValues?: any; count?: number; items?: any[] }>('ranking.getRanking', {
+    rankingType: 'muWeeklyDamages',
+  });
+  memoryCache.set(key, { data, expiresAt: Date.now() + 180_000 });
+  return data;
 }
 
 async function mapWithConcurrency<T, R>(
@@ -197,15 +330,247 @@ async function scanUserSnapshot(
   };
 }
 
+// === Continuous Rolling Coalition Role Scanner (tRPC Batched: 25 accounts / 1 HTTP token) ===
+const SCANNER_BATCH_SIZE = 25;
+const SCANNER_INTERVAL_MS = 16_000;
+const CITIZEN_ROLE_TTL_MS = 25 * 60_000;
+
+const citizenRoleRegistry = new Map<string, ScannedRoleCitizen>();
+const candidateQueue: Array<{ userId: string; countryId: string }> = [];
+const candidateQueuedSet = new Set<string>();
+const countryCursorState = new Map<string, { cursor?: string; pagesFetched: number; exhausted?: boolean }>();
+
+let latestCoalitionCountries: CountrySummary[] = [];
+let latestCoalitionAllianceName = 'P.A.S.T.A.';
+let latestSourceMode: 'live' | 'partial-live' | 'demo' = 'live';
+let countryRoundRobinIdx = 0;
+let scanCycleCount = 0;
+let isScanningNow = false;
+let lastSweepAt = new Date().toISOString();
+let nextSweepAtMs = Date.now() + SCANNER_INTERVAL_MS;
+
+const MARKET_TRACKED_ITEMS: Array<{
+  itemCode: string;
+  labelAr: string;
+  category: MarketOrderbookItem['category'];
+}> = [
+  { itemCode: 'heavyAmmo', labelAr: 'ذخيرة ثقيلة', category: 'combat' },
+  { itemCode: 'ammo', labelAr: 'ذخيرة متوسطة', category: 'combat' },
+  { itemCode: 'lightAmmo', labelAr: 'ذخيرة خفيفة', category: 'combat' },
+  { itemCode: 'cocain', labelAr: 'كبسولة (Pill)', category: 'pill' },
+  { itemCode: 'cookedFish', labelAr: 'سمك مطبوخ', category: 'food' },
+  { itemCode: 'steak', labelAr: 'ستيك', category: 'food' },
+  { itemCode: 'bread', labelAr: 'خبز', category: 'food' },
+  { itemCode: 'case2', labelAr: 'صندوق متقدم (Case 2)', category: 'case' },
+  { itemCode: 'case1', labelAr: 'صندوق عادي (Case 1)', category: 'case' },
+  { itemCode: 'steel', labelAr: 'فولاذ', category: 'resource' },
+  { itemCode: 'iron', labelAr: 'حديد', category: 'resource' },
+  { itemCode: 'oil', labelAr: 'نفط', category: 'resource' },
+];
+
+const priceHistoryMap = new Map<string, Array<{ time: string; price: number }>>();
+const timeMachineTimeline: TimeMachinePoint[] = [];
+const politicsTimeline: PoliticsTimelineEntry[] = [];
+
+function recordTimeMachinePoint(overview: OverviewPayload) {
+  const roles = getCoalitionRolesSnapshot();
+  const pt: TimeMachinePoint = {
+    timestamp: new Date().toISOString(),
+    iraqWeeklyDamage: overview.iraq.weeklyDamage,
+    iraqRank: overview.iraq.weeklyRank,
+    allianceWeeklyDamage: overview.alliance.weeklyDamage,
+    allianceRank: overview.alliance.weeklyRank,
+    activeWarsCount: overview.iraq.activeWarsCount,
+    scannedCoalitionCitizens: roles.totalTrackedCitizens,
+    coalitionWarCount: roles.allianceTotals.war,
+    coalitionEcoCount: roles.allianceTotals.eco,
+  };
+  const last = timeMachineTimeline[timeMachineTimeline.length - 1];
+  if (
+    !last ||
+    Date.now() - Date.parse(last.timestamp) >= 45_000 ||
+    last.iraqWeeklyDamage !== pt.iraqWeeklyDamage ||
+    last.scannedCoalitionCitizens !== pt.scannedCoalitionCitizens
+  ) {
+    timeMachineTimeline.push(pt);
+    if (timeMachineTimeline.length > 40) timeMachineTimeline.shift();
+  }
+
+  const polEntry: PoliticsTimelineEntry = {
+    timestamp: pt.timestamp,
+    incomeTax: overview.iraq.incomeTax,
+    marketTax: overview.iraq.marketTax,
+    presidentName: overview.iraqGovernment?.president?.username ?? 'غير محدد',
+    ministersCount: overview.iraqGovernment?.ministers.length ?? 0,
+    congressCount: overview.iraqGovernment?.congressCount ?? 0,
+  };
+  const lastPol = politicsTimeline[politicsTimeline.length - 1];
+  if (
+    !lastPol ||
+    lastPol.incomeTax !== polEntry.incomeTax ||
+    lastPol.marketTax !== polEntry.marketTax ||
+    lastPol.presidentName !== polEntry.presidentName ||
+    lastPol.ministersCount !== polEntry.ministersCount
+  ) {
+    politicsTimeline.push(polEntry);
+    if (politicsTimeline.length > 30) politicsTimeline.shift();
+  }
+}
+
+function enqueueRoleCandidate(userId: string, countryId: string) {
+  if (!userId || !countryId) return;
+  const existing = citizenRoleRegistry.get(userId);
+  if (existing && Date.now() - Date.parse(existing.updatedAt) < CITIZEN_ROLE_TTL_MS) return;
+  if (candidateQueuedSet.has(userId)) return;
+  candidateQueuedSet.add(userId);
+  candidateQueue.push({ userId, countryId });
+}
+
+function classifyFromSkillsPayload(userId: string, countryId: string, skillData: any): ScannedRoleCitizen | null {
+  if (!skillData?._id) return null;
+  const skillsObj = skillData.skills ?? {};
+  const skillLevels = extractSkillLevels(skillsObj);
+  const playstyle = classifyCitizenPlaystyle(skillLevels);
+  const buffsPercent = Number(skillsObj.attack?.buffsPercent ?? 0);
+  const debuffsPercent = Number(skillsObj.attack?.debuffsPercent ?? 0);
+  const hungerCurrent = Number(skillsObj.hunger?.currentBarValue ?? 0);
+  const hungerMax = Number(skillsObj.hunger?.total ?? skillsObj.hunger?.value ?? 4);
+  const energyCurrent = Number(skillsObj.energy?.currentBarValue ?? 0);
+  const energyMax = Number(skillsObj.energy?.total ?? skillsObj.energy?.value ?? 100);
+  const readiness = analyzePillReadiness({
+    buffsPercent,
+    debuffsPercent,
+    hasActiveExpirationBuff: hasFutureExpiration(skillData?.skillsExpiration),
+    hungerCurrent,
+    hungerMax,
+    energyCurrent,
+    energyMax,
+  });
+
+  return {
+    userId,
+    countryId,
+    level: Number(skillData.leveling?.level ?? 1),
+    playstyle,
+    isPilled: readiness.isPilled,
+    hasDebuff: readiness.hasDebuff,
+    isPillReady: readiness.isPillReady,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+async function runCoalitionScanStep(batchesToRun = 1): Promise<void> {
+  if (isScanningNow) return;
+  const coalitionMembers = latestCoalitionCountries.filter((c) => c.isIraq || c.isInIraqAlliance);
+  if (coalitionMembers.length === 0) return;
+
+  isScanningNow = true;
+  try {
+    for (let b = 0; b < batchesToRun; b++) {
+      // Top up candidateQueue from next 3 coalition countries if below 25
+      if (candidateQueue.length < SCANNER_BATCH_SIZE) {
+        const countriesToPull: CountrySummary[] = [];
+        for (let i = 0; i < Math.min(3, coalitionMembers.length); i++) {
+          const c = coalitionMembers[countryRoundRobinIdx % coalitionMembers.length];
+          countryRoundRobinIdx = (countryRoundRobinIdx + 1) % coalitionMembers.length;
+          countriesToPull.push(c);
+        }
+
+        const pageCalls = countriesToPull.map((c) => {
+          const st = countryCursorState.get(c.id);
+          return {
+            procedure: 'user.getUsersByCountry',
+            input:
+              st?.cursor && !st.exhausted
+                ? { countryId: c.id, limit: 50, cursor: st.cursor }
+                : { countryId: c.id, limit: 50 },
+          };
+        });
+
+        const pages = await trpcBatchGet<{ items?: Array<{ _id: string }>; nextCursor?: string }>(
+          pageCalls,
+          9000,
+          1
+        ).catch(() => []);
+
+        pages.forEach((page, idx) => {
+          const country = countriesToPull[idx];
+          if (!country || !page) return;
+          const items = page.items ?? [];
+          for (const item of items) {
+            enqueueRoleCandidate(item._id, country.id);
+          }
+          const prevPages = countryCursorState.get(country.id)?.pagesFetched ?? 0;
+          if (page.nextCursor && prevPages < 6) {
+            countryCursorState.set(country.id, {
+              cursor: page.nextCursor,
+              pagesFetched: prevPages + 1,
+              exhausted: false,
+            });
+          } else {
+            // Wrap back to page 1 on future cycle to capture newly active/changed citizens
+            countryCursorState.set(country.id, {
+              cursor: undefined,
+              pagesFetched: 0,
+              exhausted: false,
+            });
+          }
+        });
+      }
+
+      if (candidateQueue.length === 0) break;
+      const chunk = candidateQueue.splice(0, SCANNER_BATCH_SIZE);
+      chunk.forEach((item) => candidateQueuedSet.delete(item.userId));
+
+      const skillsResults = await trpcBatchGet<any>(
+        chunk.map((item) => ({ procedure: 'user.getUserSkills', input: { userId: item.userId } })),
+        10000,
+        1
+      ).catch(() => []);
+
+      skillsResults.forEach((skillData, idx) => {
+        const cand = chunk[idx];
+        if (!cand || !skillData) return;
+        const classified = classifyFromSkillsPayload(cand.userId, cand.countryId, skillData);
+        if (classified) {
+          citizenRoleRegistry.set(classified.userId, classified);
+        }
+      });
+
+      scanCycleCount++;
+      lastSweepAt = new Date().toISOString();
+    }
+  } finally {
+    isScanningNow = false;
+    nextSweepAtMs = Date.now() + SCANNER_INTERVAL_MS;
+  }
+}
+
+function getCoalitionRolesSnapshot(): CoalitionRolesPayload {
+  const nextSweepInSeconds = Math.max(0, Math.round((nextSweepAtMs - Date.now()) / 1000));
+  return buildCoalitionRolesPayload({
+    allianceName: latestCoalitionAllianceName,
+    countries: latestCoalitionCountries,
+    citizens: Array.from(citizenRoleRegistry.values()),
+    scanCycleCount,
+    batchSizePerRequest: SCANNER_BATCH_SIZE,
+    rateLimitCeilingPerMin: 100,
+    nextSweepInSeconds,
+    isScanningNow,
+    lastSweepAt,
+    sourceMode: latestSourceMode,
+  });
+}
+
 async function fetchLiveOverview(): Promise<OverviewPayload> {
   const [countriesRaw, alliancesPaged, battlesPaged, weeklyUsersRank, totalUsersRank, weeklyMuRank, totalMuRank] =
     await Promise.all([
-      trpcGet<any[]>('country.getAllCountries'),
+      getCountriesRawCached(),
       trpcGet<{ items: any[] }>('alliance.getManyPaginated', { limit: 50 }),
       trpcGet<{ items: any[] }>('battle.getBattles', { isActive: true, limit: 100 }),
       trpcGet<{ items: any[] }>('ranking.getRanking', { rankingType: 'weeklyUserDamages' }),
       trpcGet<{ items: any[] }>('ranking.getRanking', { rankingType: 'userDamages' }),
-      trpcGet<{ items: any[] }>('ranking.getRanking', { rankingType: 'muWeeklyDamages' }),
+      getMuWeeklyRankingCached(),
       trpcGet<{ items: any[] }>('ranking.getRanking', { rankingType: 'muDamages' }),
     ]);
 
@@ -270,11 +635,15 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
       attackerCode: atkInfo.code,
       attackerDamage: Number(b.attacker?.damages ?? 0),
       attackerHits: Number(b.attacker?.hitCount ?? 0),
+      attackerMoneyPool: typeof b.attacker?.moneyPool === 'number' ? Number(b.attacker.moneyPool) : undefined,
+      attackerOrdersCount: Array.isArray(b.attacker?.countryOrders) ? b.attacker.countryOrders.length : 0,
       defenderCountryId: defId,
       defenderName: defInfo.nameAr,
       defenderCode: defInfo.code,
       defenderDamage: Number(b.defender?.damages ?? 0),
       defenderHits: Number(b.defender?.hitCount ?? 0),
+      defenderMoneyPool: typeof b.defender?.moneyPool === 'number' ? Number(b.defender.moneyPool) : undefined,
+      defenderOrdersCount: Array.isArray(b.defender?.countryOrders) ? b.defender.countryOrders.length : 0,
       involvesIraq: atkId === iraqRaw._id || defId === iraqRaw._id,
       involvesAlliance: allianceCountryIds.has(atkId) || allianceCountryIds.has(defId),
       involvesAlly: iraqAlliesSet.has(atkId) || iraqAlliesSet.has(defId),
@@ -332,14 +701,14 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
         activeFrontsCount: allianceFrontsCount,
       };
 
-  // Fetch recent Iraqi citizens + Iraqi MUs for real active fighter coverage
+  // Fetch recent Iraqi citizens + Iraqi MUs (respecting 100 req/60s WarEra API rate limit)
   const [iraqUsersPage, latestMusPage, dimeoMu] = await Promise.all([
     trpcGet<{ items: Array<{ _id: string }> }>('user.getUsersByCountry', {
       countryId: iraqRaw._id,
-      limit: 15,
+      limit: 10,
     }).catch(() => ({ items: [] })),
-    trpcGet<{ items: any[] }>('mu.getManyPaginated', { limit: 50 }).catch(() => ({ items: [] })),
-    trpcGet<any>('mu.getById', { muId: '698c31a3ac44388ff13ea32a' }, 5000).catch(() => null),
+    trpcGet<{ items: any[] }>('mu.getManyPaginated', { limit: 30 }).catch(() => ({ items: [] })),
+    trpcGet<any>('mu.getById', { muId: DIMEO_ID }, 6000).catch(() => null),
   ]);
 
   const muNameMap = new Map<string, string>();
@@ -350,24 +719,26 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
     muNameMap.set(dimeoMu._id, dimeoMu.name);
   }
 
-  // Enrich top MUs (first 18 weekly MUs + top total MUs)
-  const topWeeklyRankMus = (weeklyMuRank?.items ?? []).slice(0, 18);
-  const topTotalRankMus = (totalMuRank?.items ?? []).slice(0, 12);
+  // Enrich top 8 weekly MUs + top 4 total MUs (deduplicated) to stay under rate limit
+  const topWeeklyRankMus = (weeklyMuRank?.items ?? []).slice(0, 14);
+  const topTotalRankMus = (totalMuRank?.items ?? []).slice(0, 10);
   const uniqueMuIds = Array.from(
     new Set([
-      ...topWeeklyRankMus.map((m: any) => m.mu),
-      ...topTotalRankMus.map((m: any) => m.mu),
-      '698c31a3ac44388ff13ea32a',
+      ...topWeeklyRankMus.slice(0, 8).map((m: any) => m.mu),
+      ...topTotalRankMus.slice(0, 4).map((m: any) => m.mu),
     ])
-  ).slice(0, 22);
+  )
+    .filter((id) => id !== DIMEO_ID)
+    .slice(0, 8);
 
-  const muDetails = await mapWithConcurrency(uniqueMuIds, 6, async (muId) => {
+  const muDetails = await mapWithConcurrency(uniqueMuIds, 4, async (muId) => {
     const mu = await trpcGet<any>('mu.getById', { muId }, 5000);
     if (!mu?._id) return null;
     muNameMap.set(mu._id, mu.name);
     return mu;
   });
   const muByIdMap = new Map<string, any>(muDetails.map((m) => [m._id, m]));
+  if (dimeoMu?._id) muByIdMap.set(dimeoMu._id, dimeoMu);
 
   const buildMuSummary = (rankItem: any): MuSummary => {
     const detail = muByIdMap.get(rankItem.mu);
@@ -404,32 +775,87 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
   const topWeeklyMus = topWeeklyRankMus.map(buildMuSummary);
   const topTotalMus = topTotalRankMus.map(buildMuSummary);
 
-  // Collect candidate user IDs to scan live skills/pills/debuffs/playstyles:
-  // 1) Iraq & Alliance users in global weekly ranking
-  // 2) Active Iraqi MU members (from DiMeo + any Iraq/Alliance MUs in topWeeklyMus)
-  // 3) Recent Iraqi citizens from getUsersByCountry
-  // 4) Global top 10 weekly users + top 6 total users
+  // Sample 16 active citizens across Iraq/Alliance/DiMeo/Global top (~32 calls) to stay well under 100/60s rate limit
   const weeklyRankUsers = weeklyUsersRank?.items ?? [];
   const totalRankUsers = totalUsersRank?.items ?? [];
 
   const iraqAndAllianceRankUserIds = weeklyRankUsers
     .filter((u: any) => u.country === iraqRaw._id || allianceCountryIds.has(u.country) || iraqAlliesSet.has(u.country))
-    .slice(0, 16)
+    .slice(0, 6)
     .map((u: any) => u.user);
 
-  const iraqMuMemberIds = Array.isArray(dimeoMu?.members) ? dimeoMu.members.slice(0, 14) : [];
-  const iraqRecentIds = (iraqUsersPage?.items ?? []).slice(0, 6).map((u) => u._id);
-  const globalTopIds = weeklyRankUsers.slice(0, 10).map((u: any) => u.user);
-  const globalTotalIds = totalRankUsers.slice(0, 6).map((u: any) => u.user);
+  const iraqMuMemberIds = Array.isArray(dimeoMu?.members) ? dimeoMu.members.slice(0, 6) : [];
+  const iraqRecentIds = (iraqUsersPage?.items ?? []).slice(0, 4).map((u) => u._id);
+  const globalTopIds = weeklyRankUsers.slice(0, 4).map((u: any) => u.user);
 
   const allIdsToScan = Array.from(
-    new Set([...iraqAndAllianceRankUserIds, ...iraqMuMemberIds, ...iraqRecentIds, ...globalTopIds, ...globalTotalIds])
-  ).slice(0, 42);
+    new Set([...iraqAndAllianceRankUserIds, ...iraqMuMemberIds, ...iraqRecentIds, ...globalTopIds])
+  ).slice(0, 16);
 
-  const scannedCitizens = await mapWithConcurrency(allIdsToScan, 8, (uid) =>
+  const scannedCitizens = await mapWithConcurrency(allIdsToScan, 4, (uid) =>
     scanUserSnapshot(uid, countryMap, muNameMap)
   );
   const citizenById = new Map<string, CitizenSnapshot>(scannedCitizens.map((c) => [c.id, c]));
+
+  // Seed rolling coalition registry with detailed scanned citizens + ranked coalition users
+  const nowIso = new Date().toISOString();
+  for (const c of scannedCitizens) {
+    citizenRoleRegistry.set(c.id, {
+      userId: c.id,
+      countryId: c.countryId,
+      level: c.level,
+      playstyle: c.playstyle,
+      isPilled: c.isPilled,
+      hasDebuff: c.hasDebuff,
+      isPillReady: c.isPillReady,
+      updatedAt: nowIso,
+    });
+  }
+  for (const item of [...weeklyRankUsers, ...totalRankUsers]) {
+    if (item?.user && item?.country && (item.country === iraqRaw._id || allianceCountryIds.has(item.country))) {
+      enqueueRoleCandidate(item.user, item.country);
+    }
+  }
+  for (const mu of [...muDetails, ...(latestMusPage?.items ?? [])]) {
+    const cId = mu?.country;
+    if (!cId || (cId !== iraqRaw._id && !allianceCountryIds.has(cId))) continue;
+    const members: string[] = Array.isArray(mu?.members) ? mu.members.slice(0, 30) : [];
+    for (const uid of members) {
+      enqueueRoleCandidate(uid, cId);
+    }
+  }
+  latestCoalitionCountries = countries;
+  latestCoalitionAllianceName = allianceSummary.name;
+  latestSourceMode = 'live';
+
+  // Run an immediate batched 25-user coalition sweep if registry has < 40 citizens
+  if (citizenRoleRegistry.size < 40) {
+    await runCoalitionScanStep(1).catch(() => {});
+  }
+
+  // Attach continuous per-country role breakdowns directly onto countries array
+  const liveRoles = getCoalitionRolesSnapshot();
+  const roleByCountryId = new Map(liveRoles.countries.map((r) => [r.countryId, r]));
+  for (const c of countries) {
+    const r = roleByCountryId.get(c.id);
+    if (r && r.scannedCount > 0) {
+      c.roleBreakdown = {
+        war: r.war,
+        eco: r.eco,
+        looter: r.looter,
+        hybrid: r.hybrid,
+        levelingUnder20: r.levelingUnder20,
+        sampleSize: r.scannedCount,
+      };
+      c.pillStats = {
+        pilledCount: r.pilledCount,
+        debuffedCount: r.debuffedCount,
+        readyToPillCount: r.readyToPillCount,
+        cooldownOrLowBarCount: Math.max(0, r.scannedCount - r.pilledCount - r.debuffedCount - r.readyToPillCount),
+        sampleSize: r.scannedCount,
+      };
+    }
+  }
 
   const iraqSample = scannedCitizens
     .filter((c) => c.countryId === iraqRaw._id)
@@ -507,6 +933,83 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
     };
   });
 
+  // Compute WarEra+ v2.0 strategic resources across alliance member nations
+  const stratResourceCounts: Record<string, number> = {};
+  for (const c of countriesRaw) {
+    if (!allianceCountryIds.has(c._id)) continue;
+    const resObj = c.strategicResources?.resources ?? {};
+    for (const [k, arr] of Object.entries(resObj)) {
+      if (Array.isArray(arr) && arr.length > 0) {
+        stratResourceCounts[k] = (stratResourceCounts[k] ?? 0) + arr.length;
+      }
+    }
+  }
+  const allianceStrategicResources = summarizeStrategicResources(stratResourceCounts);
+
+  // Fetch Iraq government leaders cleanly (best-effort)
+  let iraqGovernment: GovernmentSnapshot | undefined;
+  try {
+    const gov = await trpcGet<any>('government.getByCountryId', { countryId: iraqRaw._id }, 5000);
+    if (gov?._id) {
+      const roleLabel = (title?: string): string => {
+        switch (title) {
+          case 'minOfDefense':
+            return 'وزير الدفاع';
+          case 'minOfForeignAffairs':
+            return 'وزير الخارجية';
+          case 'minOfInterior':
+            return 'وزير الداخلية';
+          case 'minOfEconomy':
+            return 'وزير الاقتصاد';
+          default:
+            return 'مستشار';
+        }
+      };
+      const leaderIds = Array.from(
+        new Set(
+          [
+            gov.president,
+            gov.vicePresident,
+            ...(Array.isArray(gov.ministers) ? gov.ministers.map((m: any) => m.user) : []),
+          ].filter(Boolean)
+        )
+      ) as string[];
+      const userMap = new Map<string, string>();
+      await mapWithConcurrency(leaderIds.slice(0, 8), 3, async (uid) => {
+        const u = await trpcGet<any>('user.getUserLite', { userId: uid }, 5000);
+        if (u?._id && u?.username) userMap.set(u._id, u.username);
+        return null;
+      });
+      const toLeader = (id: string | undefined, roleAr: string, customTitle?: string): GovernmentLeader | undefined => {
+        if (!id) return undefined;
+        return {
+          id,
+          username: userMap.get(id) ?? `مواطن ${id.slice(-5)}`,
+          roleAr,
+          customTitle,
+        };
+      };
+      iraqGovernment = {
+        countryId: iraqRaw._id,
+        congressCount: Array.isArray(gov.congressMembers) ? gov.congressMembers.length : 0,
+        president: toLeader(gov.president, 'رئيس الدولة'),
+        vicePresident: toLeader(gov.vicePresident, 'نائب الرئيس'),
+        ministers: (Array.isArray(gov.ministers) ? gov.ministers : [])
+          .slice(0, 8)
+          .map((m: any) => toLeader(m.user, roleLabel(m.title), m.customTitle))
+          .filter(Boolean) as GovernmentLeader[],
+      };
+    }
+  } catch {
+    // Non-critical snapshot
+  }
+
+  const iraqLevelData = buildLevelBuckets(iraqSample);
+  const topDamageData = buildTopDamageMakers(iraqSample, 10);
+  const rankingNeighbors = buildRankingNeighbors(countries, iraqRaw._id, 2);
+  const iraqPercentiles = buildCountryMetricPercentiles(countries, iraqSummary);
+  const lootOpportunities = extractLootOpportunities(activeFronts, 8);
+
   return {
     sourceMode: 'live',
     sourceNoteAr: `مباشر من WarEra API — تم فحص ${scannedCitizens.length} مواطناً نشطاً في العينة المباشرة (${iraqSample.length} من العراق، ${allianceSample.length} من التحالف والحلفاء).`,
@@ -523,9 +1026,328 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
     topTotalMus,
     iraqCitizensSample: iraqSample,
     iraqPillStats: summarizePillReadiness(iraqSample),
-    iraqRoleBreakdown: summarizeRoleBreakdown(iraqSample.map((c) => c.playstyle)),
+    iraqRoleBreakdown: summarizeRoleBreakdownWithLeveling(iraqSample),
     alliancePillStats: summarizePillReadiness(allianceSample),
-    allianceRoleBreakdown: summarizeRoleBreakdown(allianceSample.map((c) => c.playstyle)),
+    allianceRoleBreakdown: summarizeRoleBreakdownWithLeveling(allianceSample),
+    rankingNeighbors,
+    iraqPercentiles,
+    topDamageMakers: topDamageData.makers,
+    topDamageSharePercent: topDamageData.sharePercent,
+    levelBuckets: iraqLevelData.buckets,
+    levelingUnder20Count: iraqLevelData.under20Count,
+    allianceStrategicResources,
+    lootOpportunities,
+    iraqGovernment,
+  };
+}
+
+async function fetchLiveMuLeagues(): Promise<MuLeaguesPayload> {
+  const countriesRaw = await getCountriesRawCached();
+  let usedFallbackThresholds = false;
+  let weeklyMuRank: { tierValues?: any; count?: number; items?: any[] } = {};
+  try {
+    weeklyMuRank = await getMuWeeklyRankingCached();
+  } catch {
+    usedFallbackThresholds = true;
+  }
+
+  const countryMap = new Map<string, { name: string; nameAr: string; code: string }>();
+  for (const c of countriesRaw) {
+    countryMap.set(c._id, {
+      name: c.name,
+      nameAr: getCountryNameAr(c.code, c.name),
+      code: (c.code || 'xx').toLowerCase(),
+    });
+  }
+
+  const tv = weeklyMuRank?.tierValues ?? {};
+  const tierThresholds = {
+    bronze: Number(tv.bronze ?? DEFAULT_MU_TIER_THRESHOLDS.bronze),
+    silver: Number(tv.silver ?? DEFAULT_MU_TIER_THRESHOLDS.silver),
+    gold: Number(tv.gold ?? DEFAULT_MU_TIER_THRESHOLDS.gold),
+    platinum: Number(tv.platinum ?? DEFAULT_MU_TIER_THRESHOLDS.platinum),
+    diamond: Number(tv.diamond ?? DEFAULT_MU_TIER_THRESHOLDS.diamond),
+    master: Number(tv.master ?? DEFAULT_MU_TIER_THRESHOLDS.master),
+  };
+
+  // Fetch curated verified regional MUs directly (12 lightweight calls, well under 100/60s rate limit)
+  const rawMus = await mapWithConcurrency(CURATED_REGIONAL_MU_IDS, 4, async (muId) => {
+    const mu = await trpcGet<any>('mu.getById', { muId }, 6000, 2);
+    return mu?._id ? mu : null;
+  });
+
+  if (rawMus.length === 0) {
+    throw new Error('لم تُرجع واجهة WarEra أي وحدات عسكرية حالياً (ضغط مؤقت).');
+  }
+
+  const entries: MuLeagueEntry[] = rawMus
+    .filter((mu) => {
+      const code = countryMap.get(mu.country)?.code ?? '';
+      return REGIONAL_CODES.has(code) || mu._id === DIMEO_ID;
+    })
+    .map((mu) => {
+      const cInfo = countryMap.get(mu.country) ?? {
+        name: 'Unknown',
+        nameAr: 'غير معروفة',
+        code: 'xx',
+      };
+      const memberCount = Array.isArray(mu.members) ? mu.members.length : 0;
+      const dormLevel = Number(mu.activeUpgradeLevels?.dormitories ?? 1);
+      const hqLevel = Number(mu.activeUpgradeLevels?.headquarters ?? 0);
+      const maxMembers = Math.max(memberCount, getDormMaxMembers(dormLevel));
+      const openSlots = Math.max(0, maxMembers - memberCount);
+      const weeklyDamage = Number(mu.rankings?.muWeeklyDamages?.value ?? 0);
+      const totalDamage = Number(mu.rankings?.muDamages?.value ?? 0);
+      const tierInfo = classifyMuTier(weeklyDamage, tierThresholds);
+      const commandersCount = Array.isArray(mu.roles?.commanders) ? mu.roles.commanders.length : 0;
+
+      return {
+        id: mu._id,
+        name: mu.name,
+        countryId: mu.country ?? '',
+        countryCode: cInfo.code,
+        countryName: cInfo.nameAr,
+        isStateArmy: mu.type === 'stateArmy',
+        isDiMeo: mu._id === DIMEO_ID,
+        memberCount,
+        maxMembers,
+        openSlots,
+        hqLevel,
+        dormLevel,
+        hqBonusPercent: getHqBonusPercent(hqLevel),
+        level: Number(mu.leveling?.level ?? 1),
+        weeklyDamage,
+        totalDamage,
+        estimatedDailyDamage: Math.round(weeklyDamage / 7),
+        avgDamagePerMember: memberCount > 0 ? Math.round(weeklyDamage / memberCount) : 0,
+        globalRank: Number(mu.rankings?.muWeeklyDamages?.rank ?? 0),
+        tier: tierInfo.tier,
+        nextTier: tierInfo.nextTier,
+        gapToNextTier: tierInfo.gapToNextTier,
+        progressToNextTierPct: tierInfo.progressToNextTierPct,
+        commandersCount,
+        bountyValue: Number(mu.rankings?.muBounty?.value ?? 0),
+        wealth: Number(mu.rankings?.muWealth?.value ?? 0),
+        avatarUrl: mu.avatarUrl,
+        source: 'live' as const,
+      };
+    })
+    .sort((a, b) => b.weeklyDamage - a.weeklyDamage || b.totalDamage - a.totalDamage);
+
+  const summaryByCountry: MuLeaguesPayload['summaryByCountry'] = {};
+  for (const code of ['iq', 'lb', 'om', 'sa', 'all']) {
+    const subset = code === 'all' ? entries : entries.filter((u) => u.countryCode === code);
+    summaryByCountry[code] = {
+      count: subset.length,
+      members: subset.reduce((s, u) => s + u.memberCount, 0),
+      weeklyDamage: subset.reduce((s, u) => s + u.weeklyDamage, 0),
+      totalDamage: subset.reduce((s, u) => s + u.totalDamage, 0),
+      openSlots: subset.reduce((s, u) => s + u.openSlots, 0),
+    };
+  }
+
+  const recommendations = buildMuTransferRecommendations(entries, tierThresholds);
+
+  return {
+    sourceMode: usedFallbackThresholds ? 'partial-live' : 'live',
+    sourceNoteAr: usedFallbackThresholds
+      ? `بيانات الوحدات مباشرة من WarEra API (${entries.length} وحدة) مع عتبات الدوري المرجعية المحفوظة.`
+      : `مباشر من WarEra API — تم جلب ${entries.length} وحدة عسكرية من العراق ولبنان وعُمان والسعودية (مع عتبات الدوري الحية من أصل ${weeklyMuRank?.count ?? 0} وحدة مصنفة عالمياً).`,
+    fetchedAt: new Date().toISOString(),
+    tierThresholds,
+    totalRankedMus: Number(weeklyMuRank?.count ?? 0),
+    units: entries,
+    recommendations,
+    summaryByCountry,
+  };
+}
+
+async function getMuLeaguesWithCache(forceRefresh = false): Promise<MuLeaguesPayload> {
+  const key = 'mu-leagues';
+  const cached = memoryCache.get(key) as CacheEntry<MuLeaguesPayload> | undefined;
+  if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
+  try {
+    const liveData = await fetchLiveMuLeagues();
+    memoryCache.set(key, { data: liveData, expiresAt: Date.now() + LEAGUES_CACHE_TTL_MS });
+    return liveData;
+  } catch (err) {
+    console.warn('MU leagues live fetch failed:', (err as Error).message);
+    if (cached) {
+      return {
+        ...cached.data,
+        sourceMode: 'partial-live',
+        sourceNoteAr: 'بيانات مخزنة مؤقتاً من آخر اتصال مباشر لدوري الوحدات العسكرية.',
+      };
+    }
+    throw err;
+  }
+}
+
+async function fetchLiveMarketIntelligence(): Promise<MarketIntelligencePayload> {
+  const [prices, countriesRaw, ordersResults] = await Promise.all([
+    trpcGet<Record<string, number>>('itemTrading.getPrices'),
+    getCountriesRawCached(),
+    trpcBatchGet<{ buyOrders?: Array<{ quantity: number; price: number }>; sellOrders?: Array<{ quantity: number; price: number }> }>(
+      MARKET_TRACKED_ITEMS.map((item) => ({
+        procedure: 'tradingOrder.getTopOrders',
+        input: { itemCode: item.itemCode, limit: 5 },
+      })),
+      10000,
+      1
+    ).catch(() => []),
+  ]);
+
+  const iraqRaw = countriesRaw.find((c) => c._id === IRAQ_ID || c.code === 'iq') ?? countriesRaw[0];
+  const marketTaxPct = Number(iraqRaw?.taxes?.market ?? 5);
+  const nowStr = new Date().toISOString();
+
+  const items: MarketOrderbookItem[] = MARKET_TRACKED_ITEMS.map((meta, idx) => {
+    const livePrice = Number(prices?.[meta.itemCode] ?? 0);
+    const book = ordersResults[idx];
+    const buyOrders = Array.isArray(book?.buyOrders) ? book!.buyOrders : [];
+    const sellOrders = Array.isArray(book?.sellOrders) ? book!.sellOrders : [];
+    const highestBuy = buyOrders.length > 0 ? Math.max(...buyOrders.map((o) => Number(o.price || 0))) : Number((livePrice * 0.94).toFixed(3));
+    const lowestSell = sellOrders.length > 0 ? Math.min(...sellOrders.map((o) => Number(o.price || 0))) : Number((livePrice * 1.03).toFixed(3));
+    const buyDepthQty = buyOrders.reduce((s, o) => s + Number(o.quantity || 0), 0);
+    const sellDepthQty = sellOrders.reduce((s, o) => s + Number(o.quantity || 0), 0);
+    const spread = Number(Math.max(0, lowestSell - highestBuy).toFixed(3));
+    const spreadPct = highestBuy > 0 ? Number(((spread / highestBuy) * 100).toFixed(1)) : 0;
+
+    const hist = priceHistoryMap.get(meta.itemCode) ?? [];
+    if (hist.length === 0 || Date.now() - Date.parse(hist[hist.length - 1].time) >= 60_000) {
+      hist.push({ time: nowStr, price: Number(livePrice.toFixed(4)) });
+      if (hist.length > 24) hist.shift();
+      priceHistoryMap.set(meta.itemCode, hist);
+    }
+    const basePrice = hist[0]?.price || livePrice;
+    const priceDeltaSessionPct = basePrice > 0 ? Number((((livePrice - basePrice) / basePrice) * 100).toFixed(2)) : 0;
+
+    return {
+      itemCode: meta.itemCode,
+      labelAr: meta.labelAr,
+      category: meta.category,
+      livePrice: Number(livePrice.toFixed(4)),
+      highestBuy: Number(highestBuy.toFixed(4)),
+      lowestSell: Number(lowestSell.toFixed(4)),
+      buyDepthQty,
+      sellDepthQty,
+      spread,
+      spreadPct,
+      priceDeltaSessionPct,
+      priceHistory: [...hist],
+    };
+  });
+
+  return {
+    sourceMode: 'live',
+    fetchedAt: nowStr,
+    marketTaxPct,
+    prices: prices ?? {},
+    items,
+  };
+}
+
+async function getMarketWithCache(forceRefresh = false): Promise<MarketIntelligencePayload> {
+  const key = 'market-intel';
+  const cached = memoryCache.get(key) as CacheEntry<MarketIntelligencePayload> | undefined;
+  if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+  const liveData = await fetchLiveMarketIntelligence();
+  memoryCache.set(key, { data: liveData, expiresAt: Date.now() + 90_000 });
+  return liveData;
+}
+
+async function fetchLiveWarHistory(): Promise<WarHistoryPayload> {
+  const [countriesRaw, pastBattlesRes, overview] = await Promise.all([
+    getCountriesRawCached(),
+    trpcGet<{ items: any[] }>('battle.getBattles', { isActive: false, limit: 25 }),
+    getOverviewWithCache(false),
+  ]);
+
+  recordTimeMachinePoint(overview);
+
+  const coalitionSet = new Set(
+    overview.countries.filter((c) => c.isIraq || c.isInIraqAlliance || c.isIraqAlly).map((c) => c.id)
+  );
+  const countryMap = new Map<string, { nameAr: string; code: string }>();
+  for (const c of countriesRaw) {
+    countryMap.set(c._id, {
+      nameAr: getCountryNameAr(c.code, c.name),
+      code: (c.code || 'xx').toLowerCase(),
+    });
+  }
+
+  const pastBattles: PastBattleRecord[] = (pastBattlesRes?.items ?? []).map((b) => {
+    const atkId = b.attacker?.country ?? '';
+    const defId = b.defender?.country ?? '';
+    const atkInfo = countryMap.get(atkId) ?? { nameAr: 'غير معروف', code: 'xx' };
+    const defInfo = countryMap.get(defId) ?? { nameAr: 'غير معروف', code: 'xx' };
+    const atkDmg = Number(b.attacker?.damages ?? 0);
+    const defDmg = Number(b.defender?.damages ?? 0);
+    const atkRounds = Number(b.attacker?.wonRoundsCount ?? 0);
+    const defRounds = Number(b.defender?.wonRoundsCount ?? 0);
+    const totalDmg = atkDmg + defDmg;
+    return {
+      id: b._id,
+      type: String(b.type ?? 'war'),
+      attackerCode: atkInfo.code,
+      attackerName: atkInfo.nameAr,
+      defenderCode: defInfo.code,
+      defenderName: defInfo.nameAr,
+      attackerDamage: atkDmg,
+      defenderDamage: defDmg,
+      attackerHits: Number(b.attacker?.hitCount ?? 0),
+      defenderHits: Number(b.defender?.hitCount ?? 0),
+      attackerWonRounds: atkRounds,
+      defenderWonRounds: defRounds,
+      bountyPer1k: Number(b.attacker?.moneyPer1kDamages ?? b.defender?.moneyPer1kDamages ?? 0),
+      winnerSide: atkRounds > defRounds ? 'attacker' : defRounds > atkRounds ? 'defender' : 'draw',
+      estimatedCostCoins: Math.round((totalDmg / 1_000_000) * 8000),
+      involvesCoalition: coalitionSet.has(atkId) || coalitionSet.has(defId),
+      createdAt: String(b.createdAt ?? new Date().toISOString()),
+    };
+  });
+
+  return {
+    sourceMode: 'live',
+    fetchedAt: new Date().toISOString(),
+    pastBattles,
+    timeline: [...timeMachineTimeline],
+  };
+}
+
+async function fetchLivePoliticsArchive(): Promise<PoliticsArchivePayload> {
+  const [overview, partiesRes] = await Promise.all([
+    getOverviewWithCache(false),
+    trpcGet<{ items: any[] }>('party.getManyPaginated', { countryId: IRAQ_ID, limit: 20 }).catch(() => ({
+      items: [],
+    })),
+  ]);
+
+  recordTimeMachinePoint(overview);
+
+  const parties: PoliticalPartyInfo[] = (partiesRes?.items ?? [])
+    .map((p: any) => ({
+      id: String(p._id ?? ''),
+      name: String(p.name ?? 'حزب عراقي'),
+      description: String(p.description ?? '').trim().slice(0, 180),
+      membersCount: Array.isArray(p.members) ? p.members.length : Number(p.membersCount ?? 0),
+      seatsCount: Number(p.seatsCount ?? p.congressSeats ?? 0),
+    }))
+    .sort((a, b) => b.seatsCount - a.seatsCount || b.membersCount - a.membersCount);
+
+  return {
+    sourceMode: 'live',
+    fetchedAt: new Date().toISOString(),
+    iraqGovernment: overview.iraqGovernment,
+    incomeTax: overview.iraq.incomeTax,
+    marketTax: overview.iraq.marketTax,
+    parties,
+    timeline: [...politicsTimeline],
   };
 }
 
@@ -538,6 +1360,7 @@ async function getOverviewWithCache(forceRefresh = false): Promise<OverviewPaylo
 
   try {
     const liveData = await fetchLiveOverview();
+    recordTimeMachinePoint(liveData);
     memoryCache.set(key, { data: liveData, expiresAt: Date.now() + CACHE_TTL_MS });
     return liveData;
   } catch (err) {
@@ -567,6 +1390,126 @@ async function createApp() {
     res.json(data);
   });
 
+  app.get('/api/warera/mu-leagues', async (req, res) => {
+    const refresh = req.query.refresh === '1';
+    try {
+      const data = await getMuLeaguesWithCache(refresh);
+      res.json(data);
+    } catch (err) {
+      res.status(503).json({
+        error: `تعذر جلب بيانات دوري الوحدات العسكرية من WarEra API (${(err as Error).message}).`,
+      });
+    }
+  });
+
+  app.get('/api/warera/market', async (req, res) => {
+    const refresh = req.query.refresh === '1';
+    try {
+      const data = await getMarketWithCache(refresh);
+      res.json(data);
+    } catch (err) {
+      res.status(503).json({
+        error: `تعذر جلب أسعار السوق المباشرة (${(err as Error).message}).`,
+      });
+    }
+  });
+
+  app.get('/api/warera/war-history', async (_req, res) => {
+    try {
+      const key = 'war-history';
+      const cached = memoryCache.get(key) as CacheEntry<WarHistoryPayload> | undefined;
+      if (cached && cached.expiresAt > Date.now()) {
+        res.json({ ...cached.data, timeline: [...timeMachineTimeline] });
+        return;
+      }
+      const data = await fetchLiveWarHistory();
+      memoryCache.set(key, { data, expiresAt: Date.now() + 120_000 });
+      res.json(data);
+    } catch (err) {
+      res.status(503).json({
+        error: `تعذر جلب أرشيف الحروب وآلة الزمن (${(err as Error).message}).`,
+      });
+    }
+  });
+
+  app.get('/api/warera/politics-archive', async (_req, res) => {
+    try {
+      const key = 'politics-archive';
+      const cached = memoryCache.get(key) as CacheEntry<PoliticsArchivePayload> | undefined;
+      if (cached && cached.expiresAt > Date.now()) {
+        res.json({ ...cached.data, timeline: [...politicsTimeline] });
+        return;
+      }
+      const data = await fetchLivePoliticsArchive();
+      memoryCache.set(key, { data, expiresAt: Date.now() + 180_000 });
+      res.json(data);
+    } catch (err) {
+      res.status(503).json({
+        error: `تعذر جلب سجل الحكومة والأحزاب (${(err as Error).message}).`,
+      });
+    }
+  });
+
+  app.post('/api/warera/discord-notify', async (req, res) => {
+    const webhookUrl = String(req.body?.webhookUrl ?? '').trim();
+    const title = String(req.body?.title ?? 'تنبيه عمليات War 7ayawi').trim().slice(0, 180);
+    const message = String(req.body?.message ?? '').trim().slice(0, 1800);
+
+    if (!/^https:\/\/(discord\.com|discordapp\.com)\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+/.test(webhookUrl)) {
+      res.status(400).json({
+        error: 'رابط Discord Webhook غير صالح. يجب أن يبدأ بـ https://discord.com/api/webhooks/...',
+      });
+      return;
+    }
+    if (!message) {
+      res.status(400).json({ error: 'نص التنبيه مطلوب للإرسال.' });
+      return;
+    }
+
+    try {
+      const discordRes = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'War 7ayawi Ops',
+          embeds: [
+            {
+              title,
+              description: message,
+              color: 0xf59e0b,
+              timestamp: new Date().toISOString(),
+              footer: { text: 'War 7ayawi — Iraq & P.A.S.T.A. Command' },
+            },
+          ],
+        }),
+      });
+      if (!discordRes.ok) {
+        throw new Error(`Discord HTTP ${discordRes.status}`);
+      }
+      res.json({ ok: true, sentAt: new Date().toISOString() });
+    } catch (err) {
+      res.status(502).json({
+        error: `فشل الإرسال إلى Discord Webhook (${(err as Error).message}).`,
+      });
+    }
+  });
+
+  app.get('/api/warera/coalition-roles', async (req, res) => {
+    try {
+      if (latestCoalitionCountries.length === 0) {
+        await getOverviewWithCache(false);
+      }
+      if (req.query.boost === '1') {
+        await runCoalitionScanStep(2);
+      }
+      res.json(getCoalitionRolesSnapshot());
+    } catch (err) {
+      res.status(503).json({
+        error: `تعذر جلب إحصائيات الحربيين والايكو (${(err as Error).message}).`,
+      });
+    }
+  });
+
   app.get('/api/warera/lookup-user', async (req, res) => {
     const q = String(req.query.q ?? '').trim();
     if (!q) {
@@ -575,7 +1518,7 @@ async function createApp() {
     }
 
     try {
-      const countriesRaw = await trpcGet<any[]>('country.getAllCountries');
+      const countriesRaw = await getCountriesRawCached();
       const countryMap = new Map<string, { name: string; nameAr: string; code: string }>();
       for (const c of countriesRaw) {
         countryMap.set(c._id, {
@@ -608,7 +1551,7 @@ async function createApp() {
     try {
       const [mu, countriesRaw] = await Promise.all([
         trpcGet<any>('mu.getById', { muId: id }),
-        trpcGet<any[]>('country.getAllCountries'),
+        getCountriesRawCached(),
       ]);
 
       if (!mu?._id) {
@@ -625,11 +1568,79 @@ async function createApp() {
         });
       }
 
-      const memberIds: string[] = Array.isArray(mu.members) ? mu.members.slice(0, 25) : [];
-      const muNameMap = new Map<string, string>([[mu._id, mu.name]]);
-      const members = await mapWithConcurrency(memberIds, 8, (uid) =>
-        scanUserSnapshot(uid, countryMap, muNameMap)
-      );
+      // Batched tRPC scan of up to 50 MU members (only 4 HTTP tokens!)
+      const memberIds: string[] = Array.isArray(mu.members) ? mu.members.slice(0, 50) : [];
+      const liteList: any[] = [];
+      const skillsList: any[] = [];
+      for (let i = 0; i < memberIds.length; i += 25) {
+        const chunk = memberIds.slice(i, i + 25);
+        const [chunkLite, chunkSkills] = await Promise.all([
+          trpcBatchGet<any>(chunk.map((uid) => ({ procedure: 'user.getUserLite', input: { userId: uid } }))),
+          trpcBatchGet<any>(chunk.map((uid) => ({ procedure: 'user.getUserSkills', input: { userId: uid } }))),
+        ]);
+        liteList.push(...chunkLite);
+        skillsList.push(...chunkSkills);
+      }
+
+      const members: CitizenSnapshot[] = [];
+      memberIds.forEach((uid, idx) => {
+        const lite = liteList[idx];
+        const skillData = skillsList[idx];
+        if (!lite?._id) return;
+        const skillsObj = skillData?.skills ?? {};
+        const skillLevels = extractSkillLevels(skillsObj);
+        const playstyle = classifyCitizenPlaystyle(skillLevels);
+        const buffsPercent = Number(skillsObj.attack?.buffsPercent ?? 0);
+        const debuffsPercent = Number(skillsObj.attack?.debuffsPercent ?? 0);
+        const hungerCurrent = Number(skillsObj.hunger?.currentBarValue ?? 0);
+        const hungerMax = Number(skillsObj.hunger?.total ?? skillsObj.hunger?.value ?? 4);
+        const healthCurrent = Number(skillsObj.health?.currentBarValue ?? 0);
+        const healthMax = Number(skillsObj.health?.total ?? skillsObj.health?.value ?? 100);
+        const energyCurrent = Number(skillsObj.energy?.currentBarValue ?? 0);
+        const energyMax = Number(skillsObj.energy?.total ?? skillsObj.energy?.value ?? 100);
+        const readiness = analyzePillReadiness({
+          buffsPercent,
+          debuffsPercent,
+          hasActiveExpirationBuff: hasFutureExpiration(skillData?.skillsExpiration),
+          hungerCurrent,
+          hungerMax,
+          energyCurrent,
+          energyMax,
+        });
+        const mcInfo = countryMap.get(lite.country) ?? { name: 'Unknown', nameAr: 'غير معروفة', code: 'xx' };
+        const wDmg = Number(lite.rankings?.weeklyUserDamages?.value ?? 0);
+        const tDmg = Number(lite.stats?.damagesCount ?? lite.rankings?.userDamages?.value ?? 0);
+        members.push({
+          id: lite._id,
+          username: lite.username || `Citizen_${lite._id.slice(-4)}`,
+          countryId: lite.country,
+          countryName: mcInfo.nameAr,
+          countryCode: mcInfo.code,
+          muId: mu._id,
+          muName: mu.name,
+          level: Number(lite.leveling?.level ?? 1),
+          weeklyDamage: wDmg,
+          totalDamage: tDmg,
+          estimatedDailyDamage: Math.round(wDmg / 7),
+          playstyle,
+          isPilled: readiness.isPilled,
+          hasDebuff: readiness.hasDebuff,
+          isPillReady: readiness.isPillReady,
+          buffsPercent,
+          debuffsPercent,
+          hungerCurrent: Number(hungerCurrent.toFixed(1)),
+          hungerMax: Number(hungerMax.toFixed(1)),
+          healthCurrent: Math.round(healthCurrent),
+          healthMax: Math.round(healthMax),
+          energyCurrent: Math.round(energyCurrent),
+          energyMax: Math.round(energyMax),
+          avatarUrl: lite.avatarUrl,
+          skills: skillLevels,
+          source: 'live',
+        });
+      });
+
+      members.sort((a, b) => b.weeklyDamage - a.weeklyDamage || b.level - a.level);
 
       const cInfo = countryMap.get(mu.country) ?? {
         name: 'Unknown',
@@ -788,6 +1799,131 @@ async function createApp() {
     }
   });
 
+  app.post('/api/ai/tactical-advisor', async (req, res) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error:
+          'مفتاح الذكاء الاصطناعي (GEMINI_API_KEY) غير مضبوط في إعدادات الخادم (Settings > Secrets). تعمل التحليلات والترشيحات الرياضية الفورية في جميع الصفحات دون الحاجة للمفتاح.',
+      });
+      return;
+    }
+
+    const mode: AiAdvisorMode =
+      req.body?.mode === 'muLeague' || req.body?.mode === 'warRoom' ? req.body.mode : 'build';
+    const question = String(req.body?.question ?? '').trim().slice(0, 600);
+    const contextExtra = req.body?.context ?? {};
+
+    try {
+      const [overview, leagues] = await Promise.all([
+        getOverviewWithCache(false).catch(() => null),
+        getMuLeaguesWithCache(false).catch(() => null),
+      ]);
+
+      const contextLines: string[] = [];
+      if (overview) {
+        contextLines.push(
+          `العراق (${overview.iraq.code.toUpperCase()}): الترتيب #${overview.iraq.weeklyRank}، الدمج الأسبوعي ${overview.iraq.weeklyDamage}، السكان النشطون ${overview.iraq.activePopulation}، الحروب النشطة ${overview.iraq.activeWarsCount}.`,
+          `تحالف ${overview.alliance.name}: الترتيب #${overview.alliance.weeklyRank}، الدمج الأسبوعي ${overview.alliance.weeklyDamage}، الأعضاء ${overview.alliance.memberCount} دولة.`,
+          `حالة الكبسولات (عينة العراق ${overview.iraqPillStats.sampleSize}): مكبسل ${overview.iraqPillStats.pilledCount}، مستعد ${overview.iraqPillStats.readyToPillCount}، تأثير سلبي ${overview.iraqPillStats.debuffedCount}.`,
+          `الأنماط (عينة العراق): حربي ${overview.iraqRoleBreakdown.war}، ايكو ${overview.iraqRoleBreakdown.eco}، لوتر ${overview.iraqRoleBreakdown.looter}، هجين ${overview.iraqRoleBreakdown.hybrid}، قيد التطوير أقل من 20: ${overview.iraqRoleBreakdown.levelingUnder20 ?? 0}.`
+        );
+        if (overview.lootOpportunities?.length) {
+          contextLines.push(
+            `أبرز جبهات الغنائم النشطة: ${overview.lootOpportunities
+              .slice(0, 4)
+              .map((l) => `${l.attackerName} ضد ${l.defenderName} (${l.sideName}: ${l.moneyPool} عملة)`)
+              .join(' | ')}.`
+          );
+        }
+      }
+
+      if (leagues && (mode === 'muLeague' || question)) {
+        contextLines.push(
+          `عتبات دوري الوحدات العسكرية الحية: Master=${leagues.tierThresholds.master}, Diamond=${leagues.tierThresholds.diamond}, Platinum=${leagues.tierThresholds.platinum}, Gold=${leagues.tierThresholds.gold}.`,
+          `أبرز الوحدات (العراق/لبنان/عُمان/السعودية): ${leagues.units
+            .slice(0, 10)
+            .map(
+              (u) =>
+                `${u.name}[${u.countryCode.toUpperCase()}${u.isStateArmy ? '/جيش دولة' : ''}]: ${u.tier} (${u.weeklyDamage} دمج، ${u.memberCount}/${u.maxMembers} عضو، HQ Lv.${u.hqLevel})`
+            )
+            .join(' | ')}.`,
+          `أقوى ترشيحات النقل والترقية الحالية: ${leagues.recommendations
+            .slice(0, 4)
+            .map((r) => r.reasonAr)
+            .join(' // ')}.`
+        );
+      }
+
+      const modeInstructions: Record<AiAdvisorMode, string> = {
+        build:
+          'ركز على ترشيح أفضل بيلد وسيت سلاح ودروع وذخيرة وطعام وبروتوكول كبسولات ونسب الدقة/الدرع/الحرجة حسب المعطيات.',
+        muLeague:
+          'ركز على خطة رفع تصنيف الوحدات العسكرية العراقية والإقليمية (بما فيها United Iraqi Force في لبنان وDiMeo في عُمان والسعودية): أي وحدات تدمج أو تنقل لاعبيها من ← إلى، وتحديد الأولويات لبلوغ الدوري الأعلى.',
+        warRoom:
+          'ركز على تحليل غرفة الحرب: توزيع الجهد بين العراق وتحالف P.A.S.T.A.، إدارة المكبسلين والمستعدين، تفادي فخ التأثير السلبي، واستغلال جبهات الغنائم النشطة.',
+      };
+
+      const prompt = `الوضع المطلوب: ${mode}
+توجيه التحليل: ${modeInstructions[mode]}
+سؤال المستخدم الخاص: ${question || 'قدم خطة استراتيجية تنفيذية شاملة بناءً على البيانات الحية الحالية.'}
+معطيات إضافية من الواجهة: ${JSON.stringify(contextExtra)}
+
+البيانات الحية من WarEra API:
+${contextLines.join('\n')}`;
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: prompt,
+        system_instruction:
+          'أنت كبير المستشارين التكتيكيين لمنصة War 7ayawi لمجتمع العراق وتحالف P.A.S.T.A. في لعبة WarEra. أجب باللغة العربية فقط، بدقة وواقعية واعتماداً حصرياً على الأرقام الحية المقدمة. لا تخترع أرقاماً غير مذكورة، وقدّم خطوات عملية واضحة ومباشرة.',
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              headline: { type: 'string' },
+              executiveSummary: { type: 'string' },
+              actionPlan: { type: 'array', items: { type: 'string' } },
+              keyMetricsOrTargets: { type: 'array', items: { type: 'string' } },
+              risksAndWarnings: { type: 'array', items: { type: 'string' } },
+              answerToQuestion: { type: 'string' },
+            },
+            required: [
+              'headline',
+              'executiveSummary',
+              'actionPlan',
+              'keyMetricsOrTargets',
+              'risksAndWarnings',
+            ],
+          },
+        },
+      });
+
+      const rawText = interaction.output_text?.trim();
+      if (!rawText) {
+        res.status(502).json({ error: 'لم يُرجع نموذج الذكاء الاصطناعي استجابة صالحة.' });
+        return;
+      }
+      const parsed = JSON.parse(rawText);
+      res.json({
+        response: { mode, ...parsed },
+        generatedAt: new Date().toISOString(),
+        dataSource: overview?.sourceMode ?? 'live',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'خطأ غير معروف';
+      res.status(500).json({ error: `تعذر إكمال التحليل الذكي: ${msg}` });
+    }
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   const distDir = path.resolve(process.cwd(), 'dist');
 
@@ -807,6 +1943,13 @@ async function createApp() {
   const port = Number(process.env.PORT || 3000);
   app.listen(port, '0.0.0.0', () => {
     console.log(`War 7ayawi server listening on http://localhost:${port}`);
+    // Start rolling batched coalition role scanner cleanly in the background
+    setTimeout(() => {
+      void getOverviewWithCache(false).catch(() => {});
+    }, 1500);
+    setInterval(() => {
+      void runCoalitionScanStep(1).catch(() => {});
+    }, SCANNER_INTERVAL_MS);
   });
 }
 

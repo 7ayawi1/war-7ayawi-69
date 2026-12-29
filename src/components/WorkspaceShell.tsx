@@ -1,24 +1,35 @@
 import {
+  Award,
+  BarChart3,
   Compass,
   Crosshair,
+  Download,
   Flag,
+  Landmark,
   LayoutDashboard,
   Menu,
   RefreshCw,
   Shield,
   Sliders,
+  Sparkles,
   Trophy,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { useOnlineStatus, usePWAInstall } from '../lib/usePWA';
 
 export type NavTab =
   | 'overview'
   | 'countries'
   | 'fronts'
+  | 'leagues'
   | 'rankings'
+  | 'economy'
+  | 'politics'
   | 'combatSim'
   | 'builder'
+  | 'advisor'
   | 'blueprint';
 
 export type AppTheme = 'obsidian' | 'emerald' | 'light';
@@ -37,9 +48,13 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard
   { id: 'overview', label: 'غرفة القيادة', icon: LayoutDashboard },
   { id: 'countries', label: 'الدول والتحالف', icon: Flag },
   { id: 'fronts', label: 'المراقب والجبهات', icon: Shield },
+  { id: 'leagues', label: 'دوري الوحدات والنقل', icon: Award },
   { id: 'rankings', label: 'التصنيفات', icon: Trophy },
+  { id: 'economy', label: 'السوق والاقتصاد والتصنيع', icon: BarChart3 },
+  { id: 'politics', label: 'الحكومة والصحافة والأكاديمية', icon: Landmark },
   { id: 'combatSim', label: 'محاكي القتال والسيت', icon: Crosshair },
   { id: 'builder', label: 'حاسبة البيلد والذكاء', icon: Sliders },
+  { id: 'advisor', label: 'المستشار الذكي', icon: Sparkles },
   { id: 'blueprint', label: 'المخطط ودليل الحروب', icon: Compass },
 ];
 
@@ -59,6 +74,8 @@ export function WorkspaceShell({
   children,
 }: WorkspaceShellProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const isOnline = useOnlineStatus();
 
   const activeNav = NAV_ITEMS.find((item) => item.id === activeTab) ?? NAV_ITEMS[0];
 
@@ -143,7 +160,7 @@ export function WorkspaceShell({
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-64 shrink-0 border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] sticky top-0 h-screen overflow-y-auto">
+      <aside className="hidden lg:block w-72 shrink-0 border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] sticky top-0 h-screen overflow-y-auto">
         {renderSidebarContent(false)}
       </aside>
 
@@ -189,16 +206,40 @@ export function WorkspaceShell({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={onRefresh}
-              disabled={isRefreshing}
-              className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
-              <span>{isRefreshing ? 'جارٍ التحديث...' : 'تحديث البيانات'}</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {isInstallable && !isInstalled && (
+                <button
+                  type="button"
+                  onClick={() => void install()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-primary)] bg-[var(--accent-soft)] px-3 py-2 text-xs font-semibold text-[var(--accent-primary)] hover:opacity-90 whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>تثبيت التطبيق</span>
+                </button>
+              )}
+              {!isInstallable && !isInstalled && isIOS && (
+                <span className="hidden md:inline-block rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]">
+                  Safari ← مشاركة ← إضافة للشاشة الرئيسية
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={isRefreshing}
+                className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>{isRefreshing ? 'جارٍ التحديث...' : 'تحديث البيانات'}</span>
+              </button>
+            </div>
           </div>
+
+          {!isOnline && (
+            <div className="border-t border-amber-500/40 bg-amber-500/10 px-4 py-1.5 text-center text-xs text-amber-800 dark:text-amber-300 flex items-center justify-center gap-2">
+              <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>أنت في وضع عدم الاتصال (Offline) — تعمل الحاسبات وبيانات الكاش المحلية بدون انقطاع.</span>
+            </div>
+          )}
         </header>
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8">

@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { Database } from 'lucide-react';
 import type { CitizenSnapshot, CountrySummary, MuSummary } from '../types/warera';
+import { calculateApiRateBudget } from '../lib/communityToolsMath';
 import { getPlaystyleLabelAr, getTierLabelAr } from '../lib/countryNamesAr';
 import { countryCodeToFlag, formatCompactNumber } from '../lib/formatters';
 
@@ -24,6 +26,14 @@ export function RankingsSection({
 }: RankingsSectionProps) {
   const [board, setBoard] = useState<RankingBoard>('citizensWeekly');
   const [coalitionOnly, setCoalitionOnly] = useState(false);
+
+  const [apiUsers, setApiUsers] = useState(16);
+  const [apiMus, setApiMus] = useState(12);
+  const [apiRefreshSec, setApiRefreshSec] = useState(180);
+  const rateBudget = useMemo(
+    () => calculateApiRateBudget(apiUsers, apiMus, apiRefreshSec, 100),
+    [apiUsers, apiMus, apiRefreshSec]
+  );
 
   const coalitionIds = new Set(
     countries.filter((c) => c.isIraq || c.isInIraqAlliance || c.isIraqAlly).map((c) => c.id)
@@ -249,6 +259,45 @@ export function RankingsSection({
           </div>
         )}
       </div>
+
+      {/* Merged WarEra API Rate-Limit Budget Planner */}
+      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+          <div>
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              حاسبة ميزانية طلبات WarEra API وتجميع tRPC Batch (حد 100 طلب/دقيقة)
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              تخطط لفترة التحديث الآمنة لمراقبة اللاعبين والوحدات دون حظر HTTP 429.
+            </p>
+          </div>
+          <Database className="h-5 w-5 text-[var(--text-muted)] shrink-0" />
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
+          <label className="space-y-1">
+            <span className="text-[var(--text-muted)]">لاعبون مراقبون</span>
+            <input type="number" min={0} value={apiUsers} onChange={(e) => setApiUsers(Number(e.target.value))} className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num" />
+          </label>
+          <label className="space-y-1">
+            <span className="text-[var(--text-muted)]">وحدات مراقبة</span>
+            <input type="number" min={0} value={apiMus} onChange={(e) => setApiMus(Number(e.target.value))} className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num" />
+          </label>
+          <label className="space-y-1">
+            <span className="text-[var(--text-muted)]">فاصل التحديث (ثانية)</span>
+            <input type="number" min={10} value={apiRefreshSec} onChange={(e) => setApiRefreshSec(Number(e.target.value))} className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num" />
+          </label>
+        </div>
+        <div className="grid grid-cols-3 gap-3 text-xs border-t border-[var(--border-subtle)] pt-3">
+          <div className="rounded-lg bg-[var(--bg-elevated)] p-3"><span className="block text-[11px] text-[var(--text-muted)]">طلبات / دورة</span><span className="font-mono-num text-lg font-bold">{rateBudget.callsPerCycle}</span></div>
+          <div className="rounded-lg bg-[var(--bg-elevated)] p-3"><span className="block text-[11px] text-[var(--text-muted)]">معدل / دقيقة</span><span className={`font-mono-num text-lg font-bold ${rateBudget.isSafe ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>{rateBudget.reqPerMinute}</span></div>
+          <div className="rounded-lg bg-[var(--bg-elevated)] p-3"><span className="block text-[11px] text-[var(--text-muted)]">أدنى فاصل آمن</span><span className="font-mono-num text-lg font-bold">{rateBudget.safeMinIntervalSec} ث</span></div>
+        </div>
+        <p className={`text-xs font-semibold ${rateBudget.isSafe ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
+          {rateBudget.isSafe
+            ? `آمن (${rateBudget.utilizationPct}% من الحد الأقصى) — لن تتعرض لحظر HTTP 429.`
+            : `خطر حظر 429 (${rateBudget.utilizationPct}% من الحد) — ارفع فاصل التحديث إلى ${rateBudget.safeMinIntervalSec} ثانية على الأقل.`}
+        </p>
+      </section>
     </div>
   );
 }

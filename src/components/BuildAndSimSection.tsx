@@ -5,7 +5,9 @@ import type {
   PillIntensity,
   PlaystyleMode,
   SkillKey,
+  UnifiedPlayerProfile,
 } from '../types/warera';
+import { calculateRespecPayback } from '../lib/communityToolsMath';
 import {
   ALL_SKILL_KEYS,
   SKILL_DEFINITIONS,
@@ -18,9 +20,11 @@ import {
   optimizeBuild,
 } from '../lib/wareraMath';
 import { formatCompactNumber, formatExactNumber } from '../lib/formatters';
+import { GameItemIcon, SkillIcon } from './WarEraIcons';
 
 interface BuildAndSimSectionProps {
   importedCitizen: CitizenSnapshot | null;
+  unifiedProfile?: UnifiedPlayerProfile;
   onClearImported: () => void;
 }
 
@@ -45,21 +49,28 @@ interface AiBuildAdvice {
 
 export function BuildAndSimSection({
   importedCitizen,
+  unifiedProfile,
   onClearImported,
 }: BuildAndSimSectionProps) {
   const [subView, setSubView] = useState<ToolSubView>('optimizer');
 
-  // Smart Build Optimizer State
-  const [level, setLevel] = useState<number>(30);
+  // Smart Build Optimizer State (seeded from Unified Profile)
+  const [level, setLevel] = useState<number>(unifiedProfile?.level ?? 30);
   const [bonusSkillPoints, setBonusSkillPoints] = useState<number>(0);
-  const [companiesOwned, setCompaniesOwned] = useState<number>(2);
-  const [workersCount, setWorkersCount] = useState<number>(2);
-  const [playstyle, setPlaystyle] = useState<PlaystyleMode>('war');
+  const [companiesOwned, setCompaniesOwned] = useState<number>(unifiedProfile?.companiesOwned ?? 2);
+  const [workersCount, setWorkersCount] = useState<number>(unifiedProfile?.workersCount ?? 2);
+  const [playstyle, setPlaystyle] = useState<PlaystyleMode>(unifiedProfile?.playstyle ?? 'war');
   const [pillUsage, setPillUsage] = useState<PillIntensity>('standard');
   const [depositBonusPercent, setDepositBonusPercent] = useState<number>(30);
   const [weaponPower, setWeaponPower] = useState<number>(90);
   const [ammoBonusPercent, setAmmoBonusPercent] = useState<number>(10);
   const [budgetTier, setBudgetTier] = useState<'low' | 'medium' | 'high'>('medium');
+
+  // Respec Payback & 100% Precision Gap Checker
+  const [resetCost, setResetCost] = useState(1200);
+  const [curDailyProfit, setCurDailyProfit] = useState(140);
+  const [projDailyProfit, setProjDailyProfit] = useState(245);
+  const [curPrecision, setCurPrecision] = useState(78);
 
   // Comparison & Custom Build State
   const [compareTarget, setCompareTarget] = useState<'alternative' | 'custom'>('alternative');
@@ -79,6 +90,14 @@ export function BuildAndSimSection({
   const [roiUnitMarketPrice, setRoiUnitMarketPrice] = useState<number>(0.42);
   const [roiDepositBonus, setRoiDepositBonus] = useState<number>(30);
   const [roiManagementLevel, setRoiManagementLevel] = useState<number>(5);
+
+  useEffect(() => {
+    if (!unifiedProfile || importedCitizen) return;
+    setLevel(Math.max(1, unifiedProfile.level || 30));
+    setPlaystyle(unifiedProfile.playstyle || 'war');
+    setCompaniesOwned(unifiedProfile.companiesOwned ?? 2);
+    setWorkersCount(unifiedProfile.workersCount ?? 2);
+  }, [unifiedProfile, importedCitizen]);
 
   useEffect(() => {
     if (!importedCitizen) return;
@@ -342,22 +361,23 @@ export function BuildAndSimSection({
                 <span className="block text-xs font-medium text-[var(--text-secondary)]">نمط اللعب المطلوب</span>
                 <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {[
-                    { id: 'war' as const, label: 'حربي (War)' },
-                    { id: 'eco' as const, label: 'ايكو (Eco)' },
-                    { id: 'looter' as const, label: 'لوتر (Looter)' },
-                    { id: 'hybrid' as const, label: 'هجين متوازن' },
+                    { id: 'war' as const, label: 'حربي (War)', skill: 'attack' as SkillKey },
+                    { id: 'eco' as const, label: 'ايكو (Eco)', skill: 'companies' as SkillKey },
+                    { id: 'looter' as const, label: 'لوتر (Looter)', skill: 'lootChance' as SkillKey },
+                    { id: 'hybrid' as const, label: 'هجين متوازن', skill: 'precision' as SkillKey },
                   ].map((mode) => (
                     <button
                       key={mode.id}
                       type="button"
                       onClick={() => setPlaystyle(mode.id)}
-                      className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                      className={`inline-flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
                         playstyle === mode.id
                           ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-fg)]'
                           : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                       }`}
                     >
-                      {mode.label}
+                      <SkillIcon skill={mode.skill} alt={mode.label} size={16} />
+                      <span>{mode.label}</span>
                     </button>
                   ))}
                 </div>
@@ -447,9 +467,9 @@ export function BuildAndSimSection({
                   onChange={(e) => setBudgetTier(e.target.value as 'low' | 'medium' | 'high')}
                   className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
                 >
-                  <option value="low">ميزانية اقتصادية (T1-T2)</option>
-                  <option value="medium">ميزانية متوسطة (T3-T4)</option>
-                  <option value="high">ميزانية مفتوحة (T5-T6)</option>
+                  <option value="low">ميزانية اقتصادية (عادي – غير شائع)</option>
+                  <option value="medium">ميزانية متوسطة (نادر – ملحمي)</option>
+                  <option value="high">ميزانية مفتوحة (أسطوري – خرافي)</option>
                 </select>
 
                 <button
@@ -589,10 +609,13 @@ export function BuildAndSimSection({
                       key={key}
                       className="flex items-center justify-between py-2.5 text-xs border-b border-[var(--border-subtle)]"
                     >
-                      <div>
-                        <div className="font-medium text-[var(--text-primary)]">{def.labelAr}</div>
-                        <div className="font-mono-num text-[11px] text-[var(--text-muted)]">
-                          {val} {def.unit} · {cost} نقطة
+                      <div className="flex items-center gap-2.5">
+                        <SkillIcon skill={key} alt={def.labelAr} size={18} />
+                        <div>
+                          <div className="font-medium text-[var(--text-primary)]">{def.labelAr}</div>
+                          <div className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                            {val} {def.unit} · {cost} نقطة
+                          </div>
                         </div>
                       </div>
                       <div
@@ -799,6 +822,100 @@ export function BuildAndSimSection({
                   </div>
                 </div>
               )}
+            </section>
+          </div>
+
+          {/* Respec Payback & 100% Precision Gap Checker */}
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+            <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+              <div className="border-b border-[var(--border-subtle)] pb-3">
+                <h2 className="text-base font-bold text-[var(--text-primary)]">
+                  حاسبة جدوى إعادة توزيع المهارات (Skill Reset Payback)
+                </h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  كم يوماً تحتاج لاسترداد تكلفة تغيير البيلد من حربي لايكو أو العكس؟
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-3 text-xs">
+                <label className="space-y-1">
+                  <span className="text-[var(--text-muted)]">تكلفة الريسيت</span>
+                  <input type="number" value={resetCost} onChange={(e) => setResetCost(Number(e.target.value))} className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono-num" />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[var(--text-muted)]">الربح اليومي الحالي</span>
+                  <input type="number" value={curDailyProfit} onChange={(e) => setCurDailyProfit(Number(e.target.value))} className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono-num" />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[var(--text-muted)]">الربح المتوقع</span>
+                  <input type="number" value={projDailyProfit} onChange={(e) => setProjDailyProfit(Number(e.target.value))} className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono-num" />
+                </label>
+              </div>
+              {(() => {
+                const respec = calculateRespecPayback(resetCost, curDailyProfit, projDailyProfit);
+                return (
+                  <div className="space-y-2 text-xs">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="rounded-lg bg-[var(--bg-elevated)] p-3">
+                        <span className="block text-[11px] text-[var(--text-muted)]">الفارق اليومي</span>
+                        <span className={`font-mono-num text-lg font-bold ${respec.dailyGain > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
+                          {respec.dailyGain >= 0 ? '+' : ''}{respec.dailyGain}
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-[var(--bg-elevated)] p-3">
+                        <span className="block text-[11px] text-[var(--text-muted)]">أيام الاسترداد</span>
+                        <span className="font-mono-num text-lg font-bold">
+                          {respec.paybackDays !== null ? `${respec.paybackDays} يوم` : 'غير مجدٍ'}
+                        </span>
+                      </div>
+                    </div>
+                    <p className={`font-semibold ${respec.worthIt ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
+                      {respec.worthIt
+                        ? 'مناسب للتنفيذ — تسترد التكلفة خلال أقل من 3 أسابيع.'
+                        : 'تريّث — فترة الاسترداد طويلة أو لا يوجد فرق ربح موجب.'}
+                    </p>
+                  </div>
+                );
+              })()}
+            </section>
+
+            <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+              <div className="flex items-center gap-3 border-b border-[var(--border-subtle)] pb-3">
+                <GameItemIcon code="gloves" tier={4} alt="قفازات" size="md" />
+                <div>
+                  <h2 className="text-base font-bold text-[var(--text-primary)]">
+                    فحص فجوة الدقة الضائعة (100% Precision Gap)
+                  </h2>
+                  <p className="text-xs text-[var(--text-muted)]">
+                    قبل رفع الهجوم أو شراء ذخيرة ثقيلة، سدّ فجوة الدقة إلى 100%.
+                  </p>
+                </div>
+              </div>
+              <label className="block space-y-1.5 text-xs">
+                <span className="flex justify-between text-[var(--text-muted)]">
+                  <span>دقتك الحالية مع القفازات</span>
+                  <span className="font-mono-num font-bold text-[var(--text-primary)]">{curPrecision}%</span>
+                </span>
+                <input
+                  type="range"
+                  min={30}
+                  max={100}
+                  value={curPrecision}
+                  onChange={(e) => setCurPrecision(Number(e.target.value))}
+                  className="w-full accent-[var(--accent-primary)]"
+                />
+              </label>
+              <div className="rounded-lg bg-[var(--bg-elevated)] p-4 text-xs space-y-1">
+                <div className="font-semibold text-[var(--text-primary)]">
+                  الفجوة المتبقية للوصول إلى 100%:{' '}
+                  <span className="font-mono-num text-amber-700 dark:text-amber-400">{Math.max(0, 100 - curPrecision)}%</span>
+                </div>
+                <p className="text-[var(--text-secondary)]">
+                  تفقد حالياً <span className="font-mono-num font-bold">{Math.max(0, 100 - curPrecision)}</span> ضربة من أصل كل 100 ضربة.
+                  {100 - curPrecision > 0
+                    ? ' وجّه ترقيتك التالية نحو القفازات أو مهارة Precision.'
+                    : ' ممتاز! دقتك 100%، انتقل للخوذة (Crit Damage) والهجوم.'}
+                </p>
+              </div>
             </section>
           </div>
 

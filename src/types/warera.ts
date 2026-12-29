@@ -106,6 +106,7 @@ export interface RoleBreakdown {
   eco: number;
   looter: number;
   hybrid: number;
+  levelingUnder20?: number;
   sampleSize: number;
 }
 
@@ -165,6 +166,88 @@ export interface MuSummary {
   roleBreakdown?: RoleBreakdown;
 }
 
+export type MuLeagueTier = 'master' | 'diamond' | 'platinum' | 'gold' | 'silver' | 'bronze' | 'unranked';
+
+export interface MuLeagueTierThresholds {
+  bronze: number;
+  silver: number;
+  gold: number;
+  platinum: number;
+  diamond: number;
+  master: number;
+}
+
+export interface MuLeagueEntry {
+  id: string;
+  name: string;
+  countryId: string;
+  countryCode: string;
+  countryName: string;
+  isStateArmy: boolean;
+  isDiMeo?: boolean;
+  memberCount: number;
+  maxMembers: number;
+  openSlots: number;
+  hqLevel: number;
+  dormLevel: number;
+  hqBonusPercent: number;
+  level: number;
+  weeklyDamage: number;
+  totalDamage: number;
+  estimatedDailyDamage: number;
+  avgDamagePerMember: number;
+  globalRank: number;
+  tier: MuLeagueTier;
+  nextTier: MuLeagueTier | null;
+  gapToNextTier: number;
+  progressToNextTierPct: number;
+  commandersCount: number;
+  bountyValue: number;
+  wealth: number;
+  avatarUrl?: string;
+  source: 'live' | 'demo';
+}
+
+export interface MuTransferRecommendation {
+  id: string;
+  fromMuId: string;
+  fromMuName: string;
+  fromCountryCode: string;
+  fromTier: MuLeagueTier;
+  toMuId: string;
+  toMuName: string;
+  toCountryCode: string;
+  toTier: MuLeagueTier;
+  targetNextTier: MuLeagueTier | null;
+  suggestedPlayers: number;
+  estimatedAddedWeeklyDamage: number;
+  gapBefore: number;
+  projectedWeeklyDamage: number;
+  willPromote: boolean;
+  priority: 'high' | 'medium' | 'low';
+  reasonAr: string;
+}
+
+export interface MuLeaguesPayload {
+  sourceMode: DataSourceMode;
+  sourceNoteAr: string;
+  fetchedAt: string;
+  tierThresholds: MuLeagueTierThresholds;
+  totalRankedMus: number;
+  units: MuLeagueEntry[];
+  recommendations: MuTransferRecommendation[];
+  summaryByCountry: Record<
+    string,
+    {
+      count: number;
+      members: number;
+      weeklyDamage: number;
+      totalDamage: number;
+      openSlots: number;
+    }
+  >;
+}
+
 export interface BattleFront {
   id: string;
   type: string;
@@ -173,15 +256,99 @@ export interface BattleFront {
   attackerCode: string;
   attackerDamage: number;
   attackerHits: number;
+  attackerMoneyPool?: number;
+  attackerOrdersCount?: number;
   defenderCountryId: string;
   defenderName: string;
   defenderCode: string;
   defenderDamage: number;
   defenderHits: number;
+  defenderMoneyPool?: number;
+  defenderOrdersCount?: number;
   involvesIraq: boolean;
   involvesAlliance: boolean;
   involvesAlly: boolean;
   createdAt?: string;
+}
+
+export interface LootOpportunity {
+  battleId: string;
+  attackerName: string;
+  attackerCode: string;
+  defenderName: string;
+  defenderCode: string;
+  side: 'attacker' | 'defender';
+  sideName: string;
+  moneyPool: number;
+  ordersCount: number;
+  totalHits: number;
+  involvesCoalition: boolean;
+  type: string;
+}
+
+export interface RankingNeighbor {
+  id: string;
+  code: string;
+  nameAr: string;
+  rank: number;
+  weeklyDamage: number;
+  isIraq: boolean;
+  isAlliance: boolean;
+}
+
+export interface CountryMetricPercentile {
+  key: string;
+  labelAr: string;
+  category: 'war' | 'nation' | 'economy';
+  value: number;
+  rank: number;
+  totalCountries: number;
+  percentile: number;
+  minValue: number;
+  maxValue: number;
+  unit: string;
+}
+
+export interface LevelBucket {
+  label: string;
+  min: number;
+  max: number;
+  count: number;
+  percentage: number;
+}
+
+export interface TopDamageMaker {
+  id: string;
+  username: string;
+  level: number;
+  muName?: string;
+  weeklyDamage: number;
+  sharePercent: number;
+  playstyle: PlaystyleMode;
+}
+
+export interface StrategicResourceItem {
+  key: string;
+  labelAr: string;
+  bonusLabelAr: string;
+  count: number;
+  nextTierTarget: number;
+  activeTiers: number;
+}
+
+export interface GovernmentLeader {
+  id: string;
+  username: string;
+  roleAr: string;
+  customTitle?: string;
+}
+
+export interface GovernmentSnapshot {
+  countryId: string;
+  congressCount: number;
+  president?: GovernmentLeader;
+  vicePresident?: GovernmentLeader;
+  ministers: GovernmentLeader[];
 }
 
 export interface AllianceSummary {
@@ -196,6 +363,18 @@ export interface AllianceSummary {
   weeklyDamagePerCitizen: number;
   weeklyRank: number;
   activeFrontsCount: number;
+}
+
+export type AiAdvisorMode = 'build' | 'muLeague' | 'warRoom';
+
+export interface AiTacticalResponse {
+  mode: AiAdvisorMode;
+  headline: string;
+  executiveSummary: string;
+  actionPlan: string[];
+  keyMetricsOrTargets: string[];
+  risksAndWarnings: string[];
+  answerToQuestion?: string;
 }
 
 export interface OverviewPayload {
@@ -217,4 +396,185 @@ export interface OverviewPayload {
   iraqRoleBreakdown: RoleBreakdown;
   alliancePillStats: PillReadinessStats;
   allianceRoleBreakdown: RoleBreakdown;
+  // WarEra+ v2.0 enriched analytics
+  rankingNeighbors?: RankingNeighbor[];
+  iraqPercentiles?: CountryMetricPercentile[];
+  topDamageMakers?: TopDamageMaker[];
+  topDamageSharePercent?: number;
+  levelBuckets?: LevelBucket[];
+  levelingUnder20Count?: number;
+  allianceStrategicResources?: StrategicResourceItem[];
+  lootOpportunities?: LootOpportunity[];
+  iraqGovernment?: GovernmentSnapshot;
+}
+
+export interface WarEraToolItem {
+  name: string;
+  url: string;
+  description: string;
+  tags: string[];
+  author?: string;
+  toolVisits: number;
+  likes: number;
+  dislikes: number;
+  stars: number;
+}
+
+export interface WarEraToolsHubPayload {
+  sourceMode: DataSourceMode;
+  sourceUrl: string;
+  fetchedAt: string;
+  rateLimitNoteAr: string;
+  toolsCount: number;
+  totalVisits30d: number;
+  tools: WarEraToolItem[];
+  upcoming: string[];
+}
+
+export interface CountryCoalitionRoleStats {
+  countryId: string;
+  countryCode: string;
+  countryNameAr: string;
+  isIraq: boolean;
+  isInAlliance: boolean;
+  activePopulation: number;
+  scannedCount: number;
+  war: number;
+  eco: number;
+  looter: number;
+  hybrid: number;
+  levelingUnder20: number;
+  pilledCount: number;
+  debuffedCount: number;
+  readyToPillCount: number;
+  lastUpdatedAt: string;
+}
+
+export interface CoalitionRolesPayload {
+  sourceMode: DataSourceMode;
+  allianceName: string;
+  totalTrackedCitizens: number;
+  totalAlliancePopulation: number;
+  scanCycleCount: number;
+  batchSizePerRequest: number;
+  rateLimitCeilingPerMin: number;
+  nextSweepInSeconds: number;
+  isScanningNow: boolean;
+  lastSweepAt: string;
+  iraq: CountryCoalitionRoleStats | null;
+  allianceTotals: {
+    scannedCount: number;
+    war: number;
+    eco: number;
+    looter: number;
+    hybrid: number;
+    levelingUnder20: number;
+    pilledCount: number;
+    debuffedCount: number;
+    readyToPillCount: number;
+  };
+  countries: CountryCoalitionRoleStats[];
+}
+
+export interface MarketOrderbookItem {
+  itemCode: string;
+  labelAr: string;
+  category: 'combat' | 'food' | 'pill' | 'resource' | 'case';
+  livePrice: number;
+  highestBuy: number;
+  lowestSell: number;
+  buyDepthQty: number;
+  sellDepthQty: number;
+  spread: number;
+  spreadPct: number;
+  priceDeltaSessionPct: number;
+  priceHistory: Array<{ time: string; price: number }>;
+}
+
+export interface MarketIntelligencePayload {
+  sourceMode: DataSourceMode;
+  fetchedAt: string;
+  marketTaxPct: number;
+  prices: Record<string, number>;
+  items: MarketOrderbookItem[];
+}
+
+export interface PastBattleRecord {
+  id: string;
+  type: string;
+  attackerCode: string;
+  attackerName: string;
+  defenderCode: string;
+  defenderName: string;
+  attackerDamage: number;
+  defenderDamage: number;
+  attackerHits: number;
+  defenderHits: number;
+  attackerWonRounds: number;
+  defenderWonRounds: number;
+  bountyPer1k: number;
+  winnerSide: 'attacker' | 'defender' | 'draw';
+  estimatedCostCoins: number;
+  involvesCoalition: boolean;
+  createdAt: string;
+}
+
+export interface TimeMachinePoint {
+  timestamp: string;
+  iraqWeeklyDamage: number;
+  iraqRank: number;
+  allianceWeeklyDamage: number;
+  allianceRank: number;
+  activeWarsCount: number;
+  scannedCoalitionCitizens: number;
+  coalitionWarCount: number;
+  coalitionEcoCount: number;
+}
+
+export interface WarHistoryPayload {
+  sourceMode: DataSourceMode;
+  fetchedAt: string;
+  pastBattles: PastBattleRecord[];
+  timeline: TimeMachinePoint[];
+}
+
+export interface PoliticalPartyInfo {
+  id: string;
+  name: string;
+  description: string;
+  membersCount: number;
+  seatsCount: number;
+}
+
+export interface PoliticsTimelineEntry {
+  timestamp: string;
+  incomeTax: number;
+  marketTax: number;
+  presidentName: string;
+  ministersCount: number;
+  congressCount: number;
+}
+
+export interface PoliticsArchivePayload {
+  sourceMode: DataSourceMode;
+  fetchedAt: string;
+  iraqGovernment?: GovernmentSnapshot;
+  incomeTax: number;
+  marketTax: number;
+  parties: PoliticalPartyInfo[];
+  timeline: PoliticsTimelineEntry[];
+}
+
+export interface UnifiedPlayerProfile {
+  username: string;
+  userId: string;
+  level: number;
+  playstyle: PlaystyleMode;
+  preferredWeapon: 'knife' | 'gun' | 'rifle' | 'sniper' | 'tank' | 'jet';
+  ammoCode: 'lightAmmo' | 'ammo' | 'heavyAmmo';
+  foodCode: 'bread' | 'steak' | 'cookedFish';
+  hqBonusPct: number;
+  companiesOwned: number;
+  workersCount: number;
+  skills: Partial<Record<SkillKey, number>>;
 }
