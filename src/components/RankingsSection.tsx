@@ -12,6 +12,7 @@ interface RankingsSectionProps {
   topTotalMus: MuSummary[];
   countries: CountrySummary[];
   onOpenBuilderForCitizen: (citizen: CitizenSnapshot) => void;
+  onInspectCitizen?: (citizen: CitizenSnapshot) => void;
 }
 
 type RankingBoard = 'citizensWeekly' | 'citizensTotal' | 'musWeekly' | 'musTotal' | 'countriesWeekly';
@@ -23,6 +24,7 @@ export function RankingsSection({
   topTotalMus,
   countries,
   onOpenBuilderForCitizen,
+  onInspectCitizen,
 }: RankingsSectionProps) {
   const [board, setBoard] = useState<RankingBoard>('citizensWeekly');
   const [coalitionOnly, setCoalitionOnly] = useState(false);
@@ -137,7 +139,17 @@ export function RankingsSection({
                     <tr key={c.id} className="hover:bg-[var(--bg-elevated)]">
                       <td className="px-4 py-3 font-mono-num text-[var(--text-muted)]">#{idx + 1}</td>
                       <td className="px-3 py-3 font-semibold text-[var(--text-primary)]">
-                        {c.username}
+                        {onInspectCitizen ? (
+                          <button
+                            type="button"
+                            onClick={() => onInspectCitizen(c)}
+                            className="text-right hover:text-[var(--accent-primary)] hover:underline underline-offset-2"
+                          >
+                            <bdi dir="ltr">{c.username}</bdi>
+                          </button>
+                        ) : (
+                          <bdi dir="ltr">{c.username}</bdi>
+                        )}
                         {c.level > 0 && (
                           <span className="mr-2 font-mono-num text-[11px] font-normal text-[var(--text-muted)]">
                             مستوى {c.level}

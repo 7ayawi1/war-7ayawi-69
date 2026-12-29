@@ -375,6 +375,7 @@ export interface AiTacticalResponse {
   keyMetricsOrTargets: string[];
   risksAndWarnings: string[];
   answerToQuestion?: string;
+  matchedCitizens?: CitizenSnapshot[];
 }
 
 export interface OverviewPayload {
@@ -382,6 +383,8 @@ export interface OverviewPayload {
   sourceNoteAr: string;
   fetchedAt: string;
   scannedCitizensCount: number;
+  hasServerApiKey?: boolean;
+  activeApiTier?: 'standard' | 'boosted';
   iraq: CountrySummary;
   alliance: AllianceSummary;
   alliesCount: number;

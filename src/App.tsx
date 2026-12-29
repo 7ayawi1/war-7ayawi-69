@@ -11,8 +11,11 @@ import { BuildAndSimSection } from './components/BuildAndSimSection';
 import { WarBlueprintSection } from './components/WarBlueprintSection';
 import { MuLeaguesSection } from './components/MuLeaguesSection';
 import { AiAdvisorPanel } from './components/AiAdvisorPanel';
+import { PlayerCardModal } from './components/PlayerCardModal';
+import { ApiKeySettingsModal } from './components/ApiKeySettingsModal';
 import type { AiAdvisorMode, CitizenSnapshot, OverviewPayload, UnifiedPlayerProfile } from './types/warera';
 import { formatTimeArabic } from './lib/formatters';
+import { getWarEraRequestHeaders, loadUserWarEraApiKey } from './lib/wareraApiKey';
 import {
   citizenToUnifiedProfile,
   loadUnifiedProfile,
@@ -46,6 +49,11 @@ export default function App() {
   const [selectedMuIdForFronts, setSelectedMuIdForFronts] = useState<string | null>(null);
   const [advisorMode, setAdvisorMode] = useState<AiAdvisorMode>('muLeague');
   const [advisorQuestion, setAdvisorQuestion] = useState<string>('');
+  const [inspectedCitizen, setInspectedCitizen] = useState<CitizenSnapshot | null>(null);
+  const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
+  const [hasUserApiKey, setHasUserApiKey] = useState(() =>
+    typeof window !== 'undefined' ? Boolean(loadUserWarEraApiKey()) : false
+  );
 
   useEffect(() => {
     const root = document.documentElement;
@@ -69,7 +77,7 @@ export default function App() {
 
     try {
       const url = forceRefresh ? '/api/warera/overview?refresh=1' : '/api/warera/overview';
-      const res = await fetch(url);
+      const res = await fetch(url, { headers: getWarEraRequestHeaders() });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = (await res.json()) as OverviewPayload;
       setOverview(payload);
@@ -135,6 +143,8 @@ export default function App() {
       onChangeTheme={setTheme}
       onRefresh={() => void loadOverview(true)}
       isRefreshing={refreshing}
+      onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
+      isApiBoosted={Boolean(overview?.hasServerApiKey || hasUserApiKey)}
     >
       {/* Data Transparency Strip */}
       {overview && (
@@ -181,6 +191,7 @@ export default function App() {
               onUpdateProfile={handleUpdateProfile}
               onInspectCountry={handleInspectCountry}
               onOpenBuilderForCitizen={handleOpenBuilderForCitizen}
+              onInspectCitizen={setInspectedCitizen}
               onNavigateTab={setActiveTab}
             />
           )}
@@ -207,6 +218,7 @@ export default function App() {
               initialMuId={selectedMuIdForFronts}
               onClearInitialMuId={() => setSelectedMuIdForFronts(null)}
               onOpenBuilderForCitizen={handleOpenBuilderForCitizen}
+              onInspectCitizen={setInspectedCitizen}
               onOpenAiAdvisor={handleOpenAiAdvisor}
             />
           )}
@@ -226,6 +238,7 @@ export default function App() {
               topTotalMus={overview.topTotalMus}
               countries={overview.countries}
               onOpenBuilderForCitizen={handleOpenBuilderForCitizen}
+              onInspectCitizen={setInspectedCitizen}
             />
           )}
 
@@ -254,12 +267,31 @@ export default function App() {
               initialMode={advisorMode}
               initialQuestion={advisorQuestion}
               unifiedProfile={unifiedProfile}
+              onInspectCitizen={setInspectedCitizen}
             />
           )}
 
           {activeTab === 'blueprint' && <WarBlueprintSection />}
         </>
       ) : null}
+
+      <PlayerCardModal
+        citizen={inspectedCitizen}
+        onClose={() => setInspectedCitizen(null)}
+        onOpenBuilderForCitizen={handleOpenBuilderForCitizen}
+        onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
+        hasServerApiKey={overview?.hasServerApiKey}
+      />
+
+      <ApiKeySettingsModal
+        open={apiKeyModalOpen}
+        onClose={() => setApiKeyModalOpen(false)}
+        hasServerApiKey={overview?.hasServerApiKey}
+        onKeyChanged={() => {
+          setHasUserApiKey(Boolean(loadUserWarEraApiKey()));
+          void loadOverview(true);
+        }}
+      />
     </WorkspaceShell>
   );
 }

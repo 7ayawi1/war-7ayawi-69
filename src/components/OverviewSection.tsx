@@ -13,6 +13,7 @@ interface OverviewSectionProps {
   onUpdateProfile: (next: UnifiedPlayerProfile) => void;
   onInspectCountry: (countryId: string) => void;
   onOpenBuilderForCitizen: (citizen: CitizenSnapshot) => void;
+  onInspectCitizen?: (citizen: CitizenSnapshot) => void;
   onNavigateTab: (tab: NavTab) => void;
 }
 
@@ -22,6 +23,7 @@ export function OverviewSection({
   onUpdateProfile,
   onInspectCountry,
   onOpenBuilderForCitizen,
+  onInspectCitizen,
   onNavigateTab,
 }: OverviewSectionProps) {
   const [readinessScope, setReadinessScope] = useState<'iraq' | 'alliance'>('iraq');
@@ -416,7 +418,9 @@ export function OverviewSection({
           <img src="/assets/warera/items/case1.png" alt="دوري الوحدات والنقل" className="h-11 w-11 object-contain shrink-0" />
           <div className="min-w-0">
             <div className="text-xs font-semibold text-sky-700 dark:text-sky-400">دوري الوحدات والنقل</div>
-            <div className="mt-0.5 text-sm font-bold text-[var(--text-primary)]">تصنيف العراق وUnited وDiMeo وخطة الترقية</div>
+            <div className="mt-0.5 text-sm font-bold text-[var(--text-primary)]">
+              تصنيف العراق ووحدة <bdi dir="ltr">United</bdi> ووحدة <bdi dir="ltr">DiMeo</bdi> وخطة الترقية
+            </div>
             <p className="mt-0.5 text-xs text-[var(--text-muted)]">
               مقارنة الدوريات الحية وترشيح نقل اللاعبين من ← إلى الأفضل.
             </p>
@@ -778,7 +782,20 @@ export function OverviewSection({
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-[var(--text-primary)] font-medium">
                       <span className="font-mono-num text-[var(--text-muted)] ml-1.5">#{idx + 1}</span>
-                      {maker.username}{' '}
+                      {(() => {
+                        const found = data.iraqCitizensSample.find((c) => c.id === maker.id);
+                        return found && onInspectCitizen ? (
+                          <button
+                            type="button"
+                            onClick={() => onInspectCitizen(found)}
+                            className="hover:text-[var(--accent-primary)] hover:underline underline-offset-2"
+                          >
+                            <bdi dir="ltr">{maker.username}</bdi>
+                          </button>
+                        ) : (
+                          <bdi dir="ltr">{maker.username}</bdi>
+                        );
+                      })()}{' '}
                       <span className="font-mono-num text-[11px] text-[var(--text-muted)]">Lv.{maker.level}</span>
                     </span>
                     <span className="font-mono-num text-[var(--text-secondary)] whitespace-nowrap">
@@ -995,7 +1012,17 @@ export function OverviewSection({
                   {data.iraqCitizensSample.slice(0, 8).map((citizen) => (
                     <tr key={citizen.id} className="hover:bg-[var(--bg-elevated)] transition-colors">
                       <td className="py-2.5">
-                        <div className="font-medium text-[var(--text-primary)]">{citizen.username}</div>
+                        {onInspectCitizen ? (
+                          <button
+                            type="button"
+                            onClick={() => onInspectCitizen(citizen)}
+                            className="font-medium text-[var(--text-primary)] hover:text-[var(--accent-primary)] hover:underline underline-offset-2 text-right"
+                          >
+                            <bdi dir="ltr">{citizen.username}</bdi>
+                          </button>
+                        ) : (
+                          <div className="font-medium text-[var(--text-primary)]"><bdi dir="ltr">{citizen.username}</bdi></div>
+                        )}
                         <div className="font-mono-num text-[11px] text-[var(--text-muted)]">
                           جوع {citizen.hungerCurrent}/{citizen.hungerMax} · طاقة {citizen.energyCurrent}/{citizen.energyMax}
                         </div>

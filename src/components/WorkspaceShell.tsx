@@ -5,6 +5,7 @@ import {
   Crosshair,
   Download,
   Flag,
+  KeyRound,
   Landmark,
   LayoutDashboard,
   Menu,
@@ -41,6 +42,8 @@ interface WorkspaceShellProps {
   onChangeTheme: (theme: AppTheme) => void;
   onRefresh: () => void;
   isRefreshing: boolean;
+  onOpenApiKeyModal?: () => void;
+  isApiBoosted?: boolean;
   children: ReactNode;
 }
 
@@ -71,6 +74,8 @@ export function WorkspaceShell({
   onChangeTheme,
   onRefresh,
   isRefreshing,
+  onOpenApiKeyModal,
+  isApiBoosted,
   children,
 }: WorkspaceShellProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -221,6 +226,21 @@ export function WorkspaceShell({
                 <span className="hidden md:inline-block rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]">
                   Safari ← مشاركة ← إضافة للشاشة الرئيسية
                 </span>
+              )}
+              {onOpenApiKeyModal && (
+                <button
+                  type="button"
+                  onClick={onOpenApiKeyModal}
+                  aria-label="إعدادات مفتاح WarEra API"
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    isApiBoosted
+                      ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">{isApiBoosted ? 'API معزز' : 'مفتاح API'}</span>
+                </button>
               )}
               <button
                 type="button"

@@ -376,7 +376,13 @@ export function BuildAndSimSection({
                           : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                       }`}
                     >
-                      <SkillIcon skill={mode.skill} alt={mode.label} size={16} />
+                      <span
+                        className={`inline-flex h-5 w-5 items-center justify-center rounded ${
+                          playstyle === mode.id ? 'bg-slate-950/75' : ''
+                        }`}
+                      >
+                        <SkillIcon skill={mode.skill} alt={mode.label} size={15} />
+                      </span>
                       <span>{mode.label}</span>
                     </button>
                   ))}
@@ -614,7 +620,9 @@ export function BuildAndSimSection({
                         <div>
                           <div className="font-medium text-[var(--text-primary)]">{def.labelAr}</div>
                           <div className="font-mono-num text-[11px] text-[var(--text-muted)]">
-                            {val} {def.unit} · {cost} نقطة
+                            <bdi dir="ltr">{val} {def.unit}</bdi>
+                            <span className="mx-1">·</span>
+                            <bdi>{cost} نقطة</bdi>
                           </div>
                         </div>
                       </div>

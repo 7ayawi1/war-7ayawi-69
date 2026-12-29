@@ -1,19 +1,23 @@
-import { Crosshair, Send, Shield, Sparkles, Trophy, UserCheck } from 'lucide-react';
+import { Award, Crosshair, Send, Shield, Sparkles, Trophy, UserCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type {
   AiAdvisorMode,
   AiTacticalResponse,
+  CitizenSnapshot,
   OverviewPayload,
   UnifiedPlayerProfile,
 } from '../types/warera';
 import { getPlaystyleLabelAr } from '../lib/countryNamesAr';
-import { formatCompactNumber } from '../lib/formatters';
+import { countryCodeToFlag, formatCompactNumber } from '../lib/formatters';
+import { evaluatePlayerTitles } from '../lib/playerTitles';
+import { getWarEraRequestHeaders } from '../lib/wareraApiKey';
 
 interface AiAdvisorPanelProps {
   overview: OverviewPayload;
   initialMode?: AiAdvisorMode;
   initialQuestion?: string;
   unifiedProfile?: UnifiedPlayerProfile;
+  onInspectCitizen?: (citizen: CitizenSnapshot) => void;
 }
 
 const MODE_OPTIONS: Array<{
@@ -26,12 +30,12 @@ const MODE_OPTIONS: Array<{
   {
     id: 'muLeague',
     label: 'دوري الوحدات والنقل',
-    desc: 'خطة رفع تصنيف الوحدات العراقية وUnited Iraqi Force وDiMeo ونقل اللاعبين',
+    desc: 'خطة رفع تصنيف الوحدات العراقية ووحدة \u2066United Iraqi Force\u2069 ووحدة \u2066DiMeo\u2069 ونقل اللاعبين',
     icon: Trophy,
     starters: [
-      'كيف نرفع وحدة storm division أو Ordinanza إلى الدوري الألماسي هذا الأسبوع؟',
-      'اقترح خطة تنسيق بين الوحدات العراقية وUnited Iraqi Force وDiMeo دون إضعاف الدفاع.',
-      'أي وحدة لديها أفضل عائد مقر (HQ) ومقاعد شاغرة لنقل اللاعبين النشطين؟',
+      'كيف نرفع وحدة \u2066storm division\u2069 أو \u2066Ordinanza\u2069 إلى الدوري الألماسي هذا الأسبوع؟',
+      'اقترح خطة تنسيق بين الوحدات العراقية ووحدة \u2066United Iraqi Force\u2069 ووحدة \u2066DiMeo\u2069 دون إضعاف الدفاع.',
+      'من هو 7ayawi وما هي ألقابه وإحصائياته المباشرة؟',
     ],
   },
   {
@@ -63,6 +67,7 @@ export function AiAdvisorPanel({
   initialMode = 'muLeague',
   initialQuestion = '',
   unifiedProfile,
+  onInspectCitizen,
 }: AiAdvisorPanelProps) {
   const [mode, setMode] = useState<AiAdvisorMode>(initialMode);
   const [question, setQuestion] = useState<string>(initialQuestion);
@@ -88,7 +93,7 @@ export function AiAdvisorPanel({
     try {
       const res = await fetch('/api/ai/tactical-advisor', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getWarEraRequestHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           mode,
           question: finalQuestion,
@@ -254,6 +259,57 @@ export function AiAdvisorPanel({
             <h2 className="mt-1 text-lg font-bold text-[var(--text-primary)]">{result.headline}</h2>
             <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">{result.executiveSummary}</p>
           </div>
+
+          {result.matchedCitizens && result.matchedCitizens.length > 0 && (
+            <div className="space-y-2.5 rounded-xl border border-[var(--accent-primary)]/30 bg-[var(--bg-elevated)] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="flex items-center gap-1.5 text-xs font-bold text-[var(--accent-primary)]">
+                  <Award className="h-4 w-4" />
+                  <span>اللاعبون المطابقون مباشرة من WarEra API</span>
+                </h3>
+                <span className="text-[11px] text-[var(--text-muted)]">اضغط لفتح البطاقة وتوليد الصورة PNG</span>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {result.matchedCitizens.map((p) => {
+                  const ev = evaluatePlayerTitles(p);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => onInspectCitizen?.(p)}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 text-right space-y-2 hover:border-[var(--accent-primary)] transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-[var(--text-primary)] truncate">
+                          {countryCodeToFlag(p.countryCode)} <bdi dir="ltr">{p.username}</bdi>
+                        </span>
+                        <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${ev.badgeClass}`}>
+                          {ev.rarityLabelAr} ({ev.titles.length})
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-num text-[var(--text-secondary)]">
+                        <span>Lv.{p.level}</span>
+                        <span>·</span>
+                        <span>أسبوعي: {formatCompactNumber(p.weeklyDamage)}</span>
+                        <span>·</span>
+                        <span>توتل: {formatCompactNumber(p.totalDamage)}</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {ev.titles.map((t) => (
+                          <span
+                            key={t.id}
+                            className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${ev.badgeClass}`}
+                          >
+                            {t.labelAr}
+                          </span>
+                        ))}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {result.answerToQuestion && (
             <div className="rounded-lg border border-[var(--accent-primary)]/30 bg-[var(--accent-soft)] p-4">

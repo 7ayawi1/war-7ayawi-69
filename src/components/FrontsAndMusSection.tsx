@@ -16,6 +16,8 @@ import {
 import { calculateCombatCost } from '../lib/warCalculators';
 import { getPlaystyleLabelAr } from '../lib/countryNamesAr';
 import { countryCodeToFlag, formatCompactNumber, formatExactNumber, formatTimeArabic } from '../lib/formatters';
+import { evaluatePlayerTitles } from '../lib/playerTitles';
+import { getWarEraRequestHeaders } from '../lib/wareraApiKey';
 
 interface FrontsAndMusSectionProps {
   activeFronts: BattleFront[];
@@ -25,6 +27,7 @@ interface FrontsAndMusSectionProps {
   initialMuId?: string | null;
   onClearInitialMuId?: () => void;
   onOpenBuilderForCitizen: (citizen: CitizenSnapshot) => void;
+  onInspectCitizen?: (citizen: CitizenSnapshot) => void;
   onOpenAiAdvisor?: (mode: AiAdvisorMode, presetQuestion?: string) => void;
 }
 
@@ -59,6 +62,7 @@ export function FrontsAndMusSection({
   initialMuId,
   onClearInitialMuId,
   onOpenBuilderForCitizen,
+  onInspectCitizen,
   onOpenAiAdvisor,
 }: FrontsAndMusSectionProps) {
   const [frontFilter, setFrontFilter] = useState<'coalition' | 'all'>('coalition');
@@ -72,6 +76,7 @@ export function FrontsAndMusSection({
   const [userLoading, setUserLoading] = useState(false);
   const [userError, setUserError] = useState<string | null>(null);
   const [userResult, setUserResult] = useState<CitizenSnapshot | null>(null);
+  const [userMatches, setUserMatches] = useState<CitizenSnapshot[]>([]);
 
   // P0: Live Countdown Clock
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -194,7 +199,9 @@ export function FrontsAndMusSection({
     setMuLoading(true);
     setMuError(null);
     try {
-      const res = await fetch(`/api/warera/lookup-mu?id=${encodeURIComponent(id)}`);
+      const res = await fetch(`/api/warera/lookup-mu?id=${encodeURIComponent(id)}`, {
+        headers: getWarEraRequestHeaders(),
+      });
       const json = await res.json();
       if (!res.ok) {
         setMuError(json.error || 'تعذر فحص الوحدة العسكرية.');
@@ -276,29 +283,38 @@ export function FrontsAndMusSection({
     }
   }
 
-  async function scanCitizen(e: React.FormEvent) {
-    e.preventDefault();
-    const id = userQuery.trim();
-    if (!id) {
-      setUserError('يرجى إدخال معرف اللاعب (User ID).');
+  async function runCitizenSearch(queryText: string) {
+    const q = queryText.trim();
+    if (!q) {
+      setUserError('يرجى إدخال اسم اللاعب أو معرفه (Username أو User ID).');
       return;
     }
+    setUserQuery(q);
     setUserLoading(true);
     setUserError(null);
     try {
-      const res = await fetch(`/api/warera/lookup-user?q=${encodeURIComponent(id)}`);
+      const res = await fetch(`/api/warera/lookup-user?q=${encodeURIComponent(q)}`, {
+        headers: getWarEraRequestHeaders(),
+      });
       const json = await res.json();
       if (!res.ok) {
         setUserError(json.error || 'تعذر العثور على اللاعب.');
         setUserResult(null);
+        setUserMatches([]);
       } else {
         setUserResult(json.citizen);
+        setUserMatches(Array.isArray(json.matches) ? json.matches : [json.citizen]);
       }
     } catch {
       setUserError('حدث خطأ أثناء الاتصال بالخادم لفحص اللاعب.');
     } finally {
       setUserLoading(false);
     }
+  }
+
+  async function scanCitizen(e: React.FormEvent) {
+    e.preventDefault();
+    await runCitizenSearch(userQuery);
   }
 
   return (
@@ -405,7 +421,19 @@ export function FrontsAndMusSection({
                     <tbody className="divide-y divide-[var(--border-subtle)]">
                       {muResult.members.map((m) => (
                         <tr key={m.id} className="hover:bg-[var(--bg-elevated)]">
-                          <td className="px-3 py-2 text-[var(--text-primary)]">{m.username}</td>
+                          <td className="px-3 py-2 text-[var(--text-primary)]">
+                            {onInspectCitizen ? (
+                              <button
+                                type="button"
+                                onClick={() => onInspectCitizen(m)}
+                                className="font-semibold text-right hover:text-[var(--accent-primary)] hover:underline underline-offset-2"
+                              >
+                                <bdi dir="ltr">{m.username}</bdi>
+                              </button>
+                            ) : (
+                              <bdi dir="ltr">{m.username}</bdi>
+                            )}
+                          </td>
                           <td className="px-2 py-2 text-[var(--text-secondary)]">{getPlaystyleLabelAr(m.playstyle)}</td>
                           <td className="px-2 py-2">
                             {m.isPilled ? (
@@ -435,12 +463,12 @@ export function FrontsAndMusSection({
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
           <h2 className="text-lg font-bold text-[var(--text-primary)]">فاحص المواطن المباشر (Citizen Live Lookup)</h2>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
-            أدخل معرف أي لاعب في WarEra لفحص مهاراته الفعلية، الكبسولة، التأثير السلبي، واستيراد مستواه إلى حاسبة البناء.
+            ابحث باسم أي لاعب (Username) أو معرفه (User ID) لعرض مهاراته وألقابه وتوليد بطاقة PNG خاصة به.
           </p>
 
           <form onSubmit={scanCitizen} className="mt-4 flex gap-2">
             <label htmlFor="citizen-id-input" className="sr-only">
-              معرف اللاعب
+              اسم اللاعب أو معرفه
             </label>
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
@@ -449,7 +477,7 @@ export function FrontsAndMusSection({
                 type="text"
                 value={userQuery}
                 onChange={(e) => setUserQuery(e.target.value)}
-                placeholder="معرف اللاعب مثل: 697f03c891974c7d1db20076"
+                placeholder="مثال: 7ayawi أو overseer أو khaleesi أو User ID"
                 className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] py-2 pr-9 pl-3 font-mono-num text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
@@ -466,24 +494,57 @@ export function FrontsAndMusSection({
 
           {userResult ? (
             <div className="mt-5 space-y-4 border-t border-[var(--border-subtle)] pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-base font-bold text-[var(--text-primary)]">
-                    {countryCodeToFlag(userResult.countryCode)} {userResult.username}
-                  </h3>
-                  <p className="text-xs text-[var(--text-muted)]">
-                    {userResult.countryName} · المستوى {userResult.level} · النمط:{' '}
-                    {getPlaystyleLabelAr(userResult.playstyle)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onOpenBuilderForCitizen(userResult)}
-                  className="rounded-lg border border-[var(--accent-primary)] bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-primary)] hover:opacity-90"
-                >
-                  استيراد إلى حاسبة البناء
-                </button>
-              </div>
+              {(() => {
+                const ev = evaluatePlayerTitles(userResult);
+                return (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => onInspectCitizen?.(userResult)}
+                          className="text-base font-bold text-[var(--text-primary)] hover:text-[var(--accent-primary)] hover:underline underline-offset-2 text-right"
+                        >
+                          {countryCodeToFlag(userResult.countryCode)} <bdi dir="ltr">{userResult.username}</bdi>
+                        </button>
+                        <p className="text-xs text-[var(--text-muted)]">
+                          {userResult.countryName} · المستوى {userResult.level} · النمط:{' '}
+                          {getPlaystyleLabelAr(userResult.playstyle)}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {onInspectCitizen && (
+                          <button
+                            type="button"
+                            onClick={() => onInspectCitizen(userResult)}
+                            className="rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                          >
+                            عرض البطاقة والألقاب PNG
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onOpenBuilderForCitizen(userResult)}
+                          className="rounded-lg border border-[var(--accent-primary)] bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-primary)] hover:opacity-90"
+                        >
+                          استيراد للبناء
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${ev.badgeClass}`}>
+                        {ev.rarityLabelAr} ({ev.titles.length})
+                      </span>
+                      {ev.titles.map((t) => (
+                        <span key={t.id} className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${ev.badgeClass}`}>
+                          {t.labelAr}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
                 <div>
@@ -519,18 +580,43 @@ export function FrontsAndMusSection({
                   </div>
                 </div>
               </div>
+
+              {userMatches.length > 1 && (
+                <div className="border-t border-[var(--border-subtle)] pt-3 space-y-2">
+                  <span className="block text-[11px] font-semibold text-[var(--text-muted)]">
+                    نتائج مطابقة أخرى ({userMatches.length - 1}):
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {userMatches.slice(1).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          setUserResult(m);
+                          onInspectCitizen?.(m);
+                        }}
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs text-[var(--text-primary)] hover:border-[var(--accent-primary)]"
+                      >
+                        {countryCodeToFlag(m.countryCode)} <bdi dir="ltr">{m.username}</bdi> · Lv.{m.level}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
-            <div className="mt-5 border-t border-[var(--border-subtle)] pt-4 text-xs text-[var(--text-muted)]">
-              تلميح: يمكنك تجربة فحص اللاعب العراقي النشط{' '}
-              <button
-                type="button"
-                onClick={() => setUserQuery('697f03c891974c7d1db20076')}
-                className="font-mono-num text-[var(--accent-primary)] underline underline-offset-2"
-              >
-                697f03c891974c7d1db20076
-              </button>{' '}
-              أو لصق أي معرف مستخدم من ملفه في WarEra.
+            <div className="mt-5 border-t border-[var(--border-subtle)] pt-4 text-xs text-[var(--text-muted)] flex flex-wrap items-center gap-2">
+              <span>بحث سريع:</span>
+              {['7ayawi', 'overseer', 'khaleesi'].map((sampleName) => (
+                <button
+                  key={sampleName}
+                  type="button"
+                  onClick={() => void runCitizenSearch(sampleName)}
+                  className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono-num text-[var(--accent-primary)] hover:border-[var(--accent-primary)]"
+                >
+                  <bdi dir="ltr">{sampleName}</bdi>
+                </button>
+              ))}
             </div>
           )}
         </div>

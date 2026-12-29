@@ -2,8 +2,8 @@ import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { GoogleGenAI } from '@google/genai';
-import { createServer as createViteServer } from 'vite';
 import type {
   AiAdvisorMode,
   AllianceSummary,
@@ -53,8 +53,38 @@ import {
 } from './src/lib/muLeagues.ts';
 import { getCountryNameAr } from './src/lib/countryNamesAr.ts';
 import { buildDemoOverviewPayload } from './src/lib/demoData.ts';
+import { evaluatePlayerTitles } from './src/lib/playerTitles.ts';
 
 const WARERA_BASE = 'https://api2.warera.io/trpc';
+const wareraApiKeyContext = new AsyncLocalStorage<string>();
+
+function sanitizeWarEraApiKey(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 256) return '';
+  // Reject control characters / newlines to prevent header injection
+  if (/[\r\n\0-\x1f\x7f]/.test(trimmed)) return '';
+  return trimmed;
+}
+
+function hasServerWarEraApiKey(): boolean {
+  return Boolean(sanitizeWarEraApiKey(process.env.WARERA_API_KEY));
+}
+
+function getActiveWarEraApiKey(): string {
+  const reqKey = sanitizeWarEraApiKey(wareraApiKeyContext.getStore());
+  if (reqKey) return reqKey;
+  return sanitizeWarEraApiKey(process.env.WARERA_API_KEY);
+}
+
+function buildWarEraHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const key = getActiveWarEraApiKey();
+  if (key) {
+    headers['X-API-Key'] = key;
+  }
+  return headers;
+}
 const IRAQ_ID = '683ddd2c24b5a2e114af15c3';
 const DIMEO_ID = '698c31a3ac44388ff13ea32a';
 const CACHE_TTL_MS = 180_000;
@@ -98,7 +128,7 @@ async function trpcGet<T>(procedure: string, input?: unknown, timeoutMs = 8000, 
     try {
       const res = await fetch(url, {
         signal: controller.signal,
-        headers: { Accept: 'application/json' },
+        headers: buildWarEraHeaders(),
       });
       if (res.status === 429 && attempt < retries) {
         await new Promise((r) => setTimeout(r, 650 * (attempt + 1)));
@@ -146,7 +176,7 @@ async function trpcBatchGet<T = any>(
     try {
       const res = await fetch(url, {
         signal: controller.signal,
-        headers: { Accept: 'application/json' },
+        headers: buildWarEraHeaders(),
       });
       if (res.status === 429 && attempt < retries) {
         await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
@@ -328,6 +358,190 @@ async function scanUserSnapshot(
     skills: skillLevels,
     source: 'live',
   };
+}
+
+function buildCitizenFromBatch(
+  lite: any,
+  skillData: any,
+  countryMap: Map<string, { name: string; nameAr: string; code: string }>,
+  muNameMap: Map<string, string>
+): CitizenSnapshot | null {
+  if (!lite?._id) return null;
+  const skillsObj = skillData?.skills ?? {};
+  const skillLevels = extractSkillLevels(skillsObj);
+  const playstyle = classifyCitizenPlaystyle(skillLevels);
+
+  const buffsPercent = Number(skillsObj.attack?.buffsPercent ?? 0);
+  const debuffsPercent = Number(skillsObj.attack?.debuffsPercent ?? 0);
+  const hungerCurrent = Number(skillsObj.hunger?.currentBarValue ?? 0);
+  const hungerMax = Number(skillsObj.hunger?.total ?? skillsObj.hunger?.value ?? 4);
+  const healthCurrent = Number(skillsObj.health?.currentBarValue ?? 0);
+  const healthMax = Number(skillsObj.health?.total ?? skillsObj.health?.value ?? 100);
+  const energyCurrent = Number(skillsObj.energy?.currentBarValue ?? 0);
+  const energyMax = Number(skillsObj.energy?.total ?? skillsObj.energy?.value ?? 100);
+
+  const readiness = analyzePillReadiness({
+    buffsPercent,
+    debuffsPercent,
+    hasActiveExpirationBuff: hasFutureExpiration(skillData?.skillsExpiration),
+    hungerCurrent,
+    hungerMax,
+    energyCurrent,
+    energyMax,
+  });
+
+  const cInfo = countryMap.get(lite.country) ?? {
+    name: 'Unknown',
+    nameAr: 'غير معروفة',
+    code: 'xx',
+  };
+  const weeklyDamage = Number(lite.rankings?.weeklyUserDamages?.value ?? 0);
+  const totalDamage = Number(lite.stats?.damagesCount ?? lite.rankings?.userDamages?.value ?? 0);
+
+  return {
+    id: lite._id,
+    username: lite.username || `Citizen_${lite._id.slice(-4)}`,
+    countryId: lite.country,
+    countryName: cInfo.nameAr,
+    countryCode: cInfo.code,
+    muId: lite.mu,
+    muName: lite.mu ? muNameMap.get(lite.mu) : undefined,
+    level: Number(lite.leveling?.level ?? 1),
+    weeklyDamage,
+    totalDamage,
+    estimatedDailyDamage: Math.round(weeklyDamage / 7),
+    playstyle,
+    isPilled: readiness.isPilled,
+    hasDebuff: readiness.hasDebuff,
+    isPillReady: readiness.isPillReady,
+    buffsPercent,
+    debuffsPercent,
+    hungerCurrent: Number(hungerCurrent.toFixed(1)),
+    hungerMax: Number(hungerMax.toFixed(1)),
+    healthCurrent: Math.round(healthCurrent),
+    healthMax: Math.round(healthMax),
+    energyCurrent: Math.round(energyCurrent),
+    energyMax: Math.round(energyMax),
+    avatarUrl: lite.avatarUrl,
+    skills: skillLevels,
+    source: 'live',
+  };
+}
+
+async function resolveCitizensByQuery(
+  rawQuery: string,
+  countryMap: Map<string, { name: string; nameAr: string; code: string }>,
+  muNameMap: Map<string, string>,
+  maxMatches = 6
+): Promise<CitizenSnapshot[]> {
+  const query = rawQuery.trim();
+  if (!query) return [];
+
+  if (/^[a-f0-9]{24}$/i.test(query)) {
+    const one = await scanUserSnapshot(query, countryMap, muNameMap).catch(() => null);
+    return one ? [one] : [];
+  }
+
+  let candidateIds: string[] = [];
+  try {
+    const users = await trpcGet<string[]>('search.searchUsers', { searchText: query }, 7000, 1);
+    if (Array.isArray(users)) {
+      candidateIds = users.filter((id) => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id));
+    }
+  } catch {
+    // Fallback to search.searchAnything
+  }
+
+  if (candidateIds.length === 0) {
+    try {
+      const anything = await trpcGet<{ userIds?: string[] }>(
+        'search.searchAnything',
+        { searchText: query },
+        7000,
+        1
+      );
+      if (Array.isArray(anything?.userIds)) {
+        candidateIds = anything.userIds.filter((id) => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id));
+      }
+    } catch {
+      // ignore search endpoint failure
+    }
+  }
+
+  if (candidateIds.length === 0) return [];
+  const sliced = Array.from(new Set(candidateIds)).slice(0, maxMatches);
+
+  const [liteList, skillsList] = await Promise.all([
+    trpcBatchGet<any>(sliced.map((uid) => ({ procedure: 'user.getUserLite', input: { userId: uid } }))),
+    trpcBatchGet<any>(sliced.map((uid) => ({ procedure: 'user.getUserSkills', input: { userId: uid } }))),
+  ]);
+
+  const missingMuIds = Array.from(
+    new Set(
+      liteList
+        .map((l) => l?.mu)
+        .filter((muId): muId is string => typeof muId === 'string' && Boolean(muId) && !muNameMap.has(muId))
+    )
+  ).slice(0, 8);
+
+  if (missingMuIds.length > 0) {
+    try {
+      const muDetails = await trpcBatchGet<any>(
+        missingMuIds.map((muId) => ({ procedure: 'mu.getById', input: { muId } }))
+      );
+      muDetails.forEach((m) => {
+        if (m?._id && m?.name) muNameMap.set(m._id, m.name);
+      });
+    } catch {
+      // Non-blocking MU name enrichment
+    }
+  }
+
+  const snapshots: CitizenSnapshot[] = [];
+  for (let i = 0; i < sliced.length; i++) {
+    const snap = buildCitizenFromBatch(liteList[i], skillsList[i], countryMap, muNameMap);
+    if (snap) snapshots.push(snap);
+  }
+
+  const qLower = query.toLowerCase();
+  snapshots.sort((a, b) => {
+    const aExact = a.username.toLowerCase() === qLower ? 1 : 0;
+    const bExact = b.username.toLowerCase() === qLower ? 1 : 0;
+    if (aExact !== bExact) return bExact - aExact;
+    const aStarts = a.username.toLowerCase().startsWith(qLower) ? 1 : 0;
+    const bStarts = b.username.toLowerCase().startsWith(qLower) ? 1 : 0;
+    if (aStarts !== bStarts) return bStarts - aStarts;
+    return b.weeklyDamage - a.weeklyDamage;
+  });
+
+  return snapshots;
+}
+
+function extractPlayerQueryFromQuestion(question: string): string | null {
+  const q = question.trim();
+  if (!q) return null;
+
+  // Match explicit Arabic/English player inquiry patterns
+  const patterns = [
+    /(?:من\s+هو|من\s+هوه|منو\s+هو|منو|معلومات\s+عن|احصائيات|إحصائيات|تقرير\s+عن|ابحث\s+عن|بحث\s+عن|افحص|فحص|القاب|ألقاب|رول|رولات)\s+(?:اللاعب|المواطن|المقاتل)?\s*[:\-]?\s*([A-Za-z0-9_.\-]{2,28})/i,
+    /(?:who\s+is|search|lookup|profile\s+of|stats\s+for|titles\s+for)\s+([A-Za-z0-9_.\-]{2,28})/i,
+    /([a-f0-9]{24})/i,
+  ];
+  for (const pat of patterns) {
+    const m = q.match(pat);
+    if (m?.[1]) return m[1].trim();
+  }
+
+  // Known VIP shortcuts mentioned anywhere in the question
+  const lower = q.toLowerCase();
+  if (/\b7ayawi\b/.test(lower)) return '7ayawi';
+  if (/\boverseer\b/.test(lower)) return 'overseer';
+  if (/\bkhaleesi\b/.test(lower)) return 'khaleesi';
+
+  // Single ASCII handle typed directly
+  if (/^[A-Za-z0-9_.\-]{3,24}$/.test(q)) return q;
+
+  return null;
 }
 
 // === Continuous Rolling Coalition Role Scanner (tRPC Batched: 25 accounts / 1 HTTP token) ===
@@ -775,26 +989,37 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
   const topWeeklyMus = topWeeklyRankMus.map(buildMuSummary);
   const topTotalMus = topTotalRankMus.map(buildMuSummary);
 
-  // Sample 16 active citizens across Iraq/Alliance/DiMeo/Global top (~32 calls) to stay well under 100/60s rate limit
+  // Use batched tRPC scan: 16 citizens in standard mode, up to 40 when a WarEra API key is active
+  const boostedKey = Boolean(getActiveWarEraApiKey());
+  const scanTarget = boostedKey ? 40 : 25;
   const weeklyRankUsers = weeklyUsersRank?.items ?? [];
   const totalRankUsers = totalUsersRank?.items ?? [];
 
   const iraqAndAllianceRankUserIds = weeklyRankUsers
     .filter((u: any) => u.country === iraqRaw._id || allianceCountryIds.has(u.country) || iraqAlliesSet.has(u.country))
-    .slice(0, 6)
+    .slice(0, boostedKey ? 18 : 10)
     .map((u: any) => u.user);
 
-  const iraqMuMemberIds = Array.isArray(dimeoMu?.members) ? dimeoMu.members.slice(0, 6) : [];
-  const iraqRecentIds = (iraqUsersPage?.items ?? []).slice(0, 4).map((u) => u._id);
-  const globalTopIds = weeklyRankUsers.slice(0, 4).map((u: any) => u.user);
+  const iraqMuMemberIds = Array.isArray(dimeoMu?.members) ? dimeoMu.members.slice(0, boostedKey ? 14 : 8) : [];
+  const iraqRecentIds = (iraqUsersPage?.items ?? []).slice(0, boostedKey ? 10 : 6).map((u) => u._id);
+  const globalTopIds = weeklyRankUsers.slice(0, boostedKey ? 8 : 5).map((u: any) => u.user);
 
   const allIdsToScan = Array.from(
     new Set([...iraqAndAllianceRankUserIds, ...iraqMuMemberIds, ...iraqRecentIds, ...globalTopIds])
-  ).slice(0, 16);
+  ).slice(0, scanTarget);
 
-  const scannedCitizens = await mapWithConcurrency(allIdsToScan, 4, (uid) =>
-    scanUserSnapshot(uid, countryMap, muNameMap)
-  );
+  const scannedCitizens: CitizenSnapshot[] = [];
+  for (let i = 0; i < allIdsToScan.length; i += 25) {
+    const chunk = allIdsToScan.slice(i, i + 25);
+    const [chunkLite, chunkSkills] = await Promise.all([
+      trpcBatchGet<any>(chunk.map((uid) => ({ procedure: 'user.getUserLite', input: { userId: uid } }))),
+      trpcBatchGet<any>(chunk.map((uid) => ({ procedure: 'user.getUserSkills', input: { userId: uid } }))),
+    ]);
+    for (let j = 0; j < chunk.length; j++) {
+      const snap = buildCitizenFromBatch(chunkLite[j], chunkSkills[j], countryMap, muNameMap);
+      if (snap) scannedCitizens.push(snap);
+    }
+  }
   const citizenById = new Map<string, CitizenSnapshot>(scannedCitizens.map((c) => [c.id, c]));
 
   // Seed rolling coalition registry with detailed scanned citizens + ranked coalition users
@@ -1010,11 +1235,14 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
   const iraqPercentiles = buildCountryMetricPercentiles(countries, iraqSummary);
   const lootOpportunities = extractLootOpportunities(activeFronts, 8);
 
+  const hasKey = hasServerWarEraApiKey();
   return {
     sourceMode: 'live',
-    sourceNoteAr: `مباشر من WarEra API — تم فحص ${scannedCitizens.length} مواطناً نشطاً في العينة المباشرة (${iraqSample.length} من العراق، ${allianceSample.length} من التحالف والحلفاء).`,
+    sourceNoteAr: `مباشر من WarEra API${hasKey ? ' (مفتاح API مفعل)' : ''} — تم فحص ${scannedCitizens.length} مواطناً نشطاً في العينة المباشرة (${iraqSample.length} من العراق، ${allianceSample.length} من التحالف والحلفاء).`,
     fetchedAt: new Date().toISOString(),
     scannedCitizensCount: scannedCitizens.length,
+    hasServerApiKey: hasKey,
+    activeApiTier: hasKey || Boolean(getActiveWarEraApiKey()) ? 'boosted' : 'standard',
     iraq: iraqSummary,
     alliance: allianceSummary,
     alliesCount: iraqAlliesSet.size,
@@ -1376,12 +1604,69 @@ async function getOverviewWithCache(forceRefresh = false): Promise<OverviewPaylo
   }
 }
 
-async function createApp() {
+async function createApp(options: { withStaticAndVite?: boolean } = {}) {
+  const withStaticAndVite = options.withStaticAndVite ?? !process.env.VERCEL;
   const app = express();
   app.use(express.json());
 
+  // Scope optional user-supplied WarEra API key strictly to the current request context
+  app.use((req, _res, next) => {
+    const headerKey = sanitizeWarEraApiKey(req.header('x-warera-api-key'));
+    wareraApiKeyContext.run(headerKey, () => next());
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, timestamp: new Date().toISOString() });
+  });
+
+  app.get('/api/warera/status', (req, res) => {
+    const serverKey = hasServerWarEraApiKey();
+    const requestKey = Boolean(sanitizeWarEraApiKey(req.header('x-warera-api-key')));
+    res.json({
+      hasServerApiKey: serverKey,
+      hasRequestApiKey: requestKey,
+      activeApiTier: serverKey || requestKey ? 'boosted' : 'standard',
+      recommendedRateLimitPerMin: serverKey || requestKey ? 500 : 100,
+    });
+  });
+
+  app.get('/api/warera/avatar-proxy', async (req, res) => {
+    const rawUrl = String(req.query.url ?? '').trim();
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      res.status(400).end();
+      return;
+    }
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.hostname !== 'media.warera.io' ||
+      !parsed.pathname.startsWith('/avatars/')
+    ) {
+      res.status(403).end();
+      return;
+    }
+    try {
+      const upstream = await fetch(parsed.toString(), {
+        headers: { Accept: 'image/*' },
+      });
+      if (!upstream.ok) {
+        res.status(upstream.status).end();
+        return;
+      }
+      const contentType = upstream.headers.get('content-type') || '';
+      if (!contentType.toLowerCase().startsWith('image/')) {
+        res.status(415).end();
+        return;
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(buf);
+    } catch {
+      res.status(502).end();
+    }
   });
 
   app.get('/api/warera/overview', async (req, res) => {
@@ -1511,9 +1796,9 @@ async function createApp() {
   });
 
   app.get('/api/warera/lookup-user', async (req, res) => {
-    const q = String(req.query.q ?? '').trim();
+    const q = String(req.query.q ?? '').trim().slice(0, 64);
     if (!q) {
-      res.status(400).json({ error: 'يرجى إدخال معرف اللاعب (User ID).' });
+      res.status(400).json({ error: 'يرجى إدخال اسم اللاعب أو معرفه (Username أو User ID).' });
       return;
     }
 
@@ -1528,15 +1813,23 @@ async function createApp() {
         });
       }
 
-      const snapshot = await scanUserSnapshot(q, countryMap, new Map());
-      if (!snapshot) {
-        res.status(404).json({ error: 'لم يتم العثور على هذا اللاعب في واجهة WarEra.' });
+      const limit = getActiveWarEraApiKey() ? 10 : 6;
+      const matches = await resolveCitizensByQuery(q, countryMap, new Map(), limit);
+      if (matches.length === 0) {
+        res.status(404).json({
+          error: `لم يتم العثور على لاعب يطابق "${q}" في WarEra. جرّب كتابة الاسم بشكل أدق أو استخدام معرف اللاعب (User ID).`,
+        });
         return;
       }
-      res.json({ citizen: snapshot, fetchedAt: new Date().toISOString() });
+
+      res.json({
+        citizen: matches[0],
+        matches,
+        fetchedAt: new Date().toISOString(),
+      });
     } catch (err) {
       res.status(404).json({
-        error: `تعذر جلب بيانات اللاعب (${(err as Error).message}). تأكد من صحة معرف اللاعب (User ID).`,
+        error: `تعذر جلب بيانات اللاعب (${(err as Error).message}). تأكد من صحة اسم اللاعب أو المعرف.`,
       });
     }
   });
@@ -1800,19 +2093,74 @@ async function createApp() {
   });
 
   app.post('/api/ai/tactical-advisor', async (req, res) => {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      res.status(503).json({
-        error:
-          'مفتاح الذكاء الاصطناعي (GEMINI_API_KEY) غير مضبوط في إعدادات الخادم (Settings > Secrets). تعمل التحليلات والترشيحات الرياضية الفورية في جميع الصفحات دون الحاجة للمفتاح.',
-      });
-      return;
-    }
-
     const mode: AiAdvisorMode =
       req.body?.mode === 'muLeague' || req.body?.mode === 'warRoom' ? req.body.mode : 'build';
     const question = String(req.body?.question ?? '').trim().slice(0, 600);
     const contextExtra = req.body?.context ?? {};
+
+    // Resolve any player mentioned in the user's question before calling Gemini
+    let matchedCitizens: CitizenSnapshot[] = [];
+    const playerQuery = extractPlayerQueryFromQuestion(question);
+    if (playerQuery) {
+      try {
+        const countriesRaw = await getCountriesRawCached();
+        const countryMap = new Map<string, { name: string; nameAr: string; code: string }>();
+        for (const c of countriesRaw) {
+          countryMap.set(c._id, {
+            name: c.name,
+            nameAr: getCountryNameAr(c.code, c.name),
+            code: c.code || 'xx',
+          });
+        }
+        matchedCitizens = await resolveCitizensByQuery(playerQuery, countryMap, new Map(), 3);
+      } catch {
+        // Non-blocking player lookup
+      }
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      // If the user asked directly about a player and Gemini key isn't set, still return the live dossier!
+      if (matchedCitizens.length > 0) {
+        const p = matchedCitizens[0];
+        const evaluated = evaluatePlayerTitles(p);
+        res.json({
+          response: {
+            mode,
+            headline: `بطاقة اللاعب المباشرة: ${p.username}`,
+            executiveSummary: `تم العثور على ${p.username} (${p.countryName}) — المستوى ${p.level}، نمط اللعب: ${p.playstyle}، الدمج الأسبوعي: ${p.weeklyDamage.toLocaleString('en-US')}، التوتل: ${p.totalDamage.toLocaleString('en-US')}.`,
+            answerToQuestion: `الألقاب المستحقة (${evaluated.rarityLabelAr}): ${evaluated.titles.map((t) => t.labelAr).join(' · ')}.`,
+            actionPlan: [
+              'اضغط على بطاقة اللاعب أدناه لعرض كامل الإحصائيات وتوليد صورة بطاقة PNG جاهزة للمشاركة.',
+              p.isPilled
+                ? 'اللاعب حالياً تحت تأثير الكبسولة.'
+                : p.hasDebuff
+                  ? 'اللاعب لديه تأثير سلبي حالياً ويُنصح بالانتظار.'
+                  : 'اللاعب جاهز للتحليل أو الاستيراد إلى حاسبة البناء.',
+            ],
+            keyMetricsOrTargets: [
+              `الدمج الأسبوعي: ${p.weeklyDamage.toLocaleString('en-US')}`,
+              `الدمج الكلي: ${p.totalDamage.toLocaleString('en-US')}`,
+              `المستوى: Lv.${p.level}`,
+            ],
+            risksAndWarnings: [
+              'مفتاح GEMINI_API_KEY غير مضبوط حالياً، لذا عُرض التقرير الحي المباشر من WarEra API بدلاً من التحليل النصي المطول.',
+            ],
+            matchedCitizens,
+          },
+          matchedCitizens,
+          generatedAt: new Date().toISOString(),
+          dataSource: 'live',
+        });
+        return;
+      }
+
+      res.status(503).json({
+        error:
+          'مفتاح الذكاء الاصطناعي (GEMINI_API_KEY) غير مضبوط في إعدادات الخادم (Settings > Secrets). تعمل التحليلات والبحث المباشر عن اللاعبين دون الحاجة للمفتاح.',
+      });
+      return;
+    }
 
     try {
       const [overview, leagues] = await Promise.all([
@@ -1821,6 +2169,13 @@ async function createApp() {
       ]);
 
       const contextLines: string[] = [];
+      if (matchedCitizens.length > 0) {
+        const summaries = matchedCitizens.map((p) => {
+          const ev = evaluatePlayerTitles(p);
+          return `${p.username} (ID: ${p.id}) | الدولة: ${p.countryName} | الوحدة: ${p.muName || 'مستقل'} | المستوى: ${p.level} | النمط: ${p.playstyle} | الأسبوعي: ${p.weeklyDamage} | التوتل: ${p.totalDamage} | مكبسل: ${p.isPilled ? 'نعم' : 'لا'} | ديباف: ${p.hasDebuff ? 'نعم' : 'لا'} | الفئة: ${ev.rarityLabelAr} | الألقاب: ${ev.titles.map((t) => t.labelAr).join('، ')}`;
+        });
+        contextLines.push(`ملفات اللاعبين المطابقين مباشرة من WarEra API:\n${summaries.join('\n')}`);
+      }
       if (overview) {
         contextLines.push(
           `العراق (${overview.iraq.code.toUpperCase()}): الترتيب #${overview.iraq.weeklyRank}، الدمج الأسبوعي ${overview.iraq.weeklyDamage}، السكان النشطون ${overview.iraq.activePopulation}، الحروب النشطة ${overview.iraq.activeWarsCount}.`,
@@ -1914,7 +2269,8 @@ ${contextLines.join('\n')}`;
       }
       const parsed = JSON.parse(rawText);
       res.json({
-        response: { mode, ...parsed },
+        response: { mode, ...parsed, matchedCitizens },
+        matchedCitizens,
         generatedAt: new Date().toISOString(),
         dataSource: overview?.sourceMode ?? 'live',
       });
@@ -1924,62 +2280,93 @@ ${contextLines.join('\n')}`;
     }
   });
 
-  const isProd = process.env.NODE_ENV === 'production';
-  const distDir = path.resolve(process.cwd(), 'dist');
+  if (withStaticAndVite) {
+    const isProd = process.env.NODE_ENV === 'production';
+    const distDir = path.resolve(process.cwd(), 'dist');
 
-  if (isProd && fs.existsSync(distDir)) {
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
-  } else {
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        hmr: false,
-        ws: false,
-      },
-      appType: 'spa',
-    });
+    if (isProd && fs.existsSync(distDir)) {
+      app.use(express.static(distDir));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    } else {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: {
+          middlewareMode: true,
+          hmr: false,
+          ws: false,
+          allowedHosts: true,
+        },
+        appType: 'spa',
+      });
 
-    // When HMR is disabled in Cloud Run / AI Studio iframe, prevent @vite/client
-    // from attempting a WebSocket connection that closes before opening.
-    app.get('/@vite/client', async (_req, res, next) => {
-      try {
-        const result = await vite.transformRequest('/@vite/client');
-        if (!result?.code) {
-          next();
-          return;
+      // When HMR is disabled in Cloud Run / AI Studio iframe, prevent @vite/client
+      // from attempting a WebSocket connection that closes before opening.
+      app.get('/@vite/client', async (_req, res, next) => {
+        try {
+          const result = await vite.transformRequest('/@vite/client');
+          if (!result?.code) {
+            next();
+            return;
+          }
+          const patched = result.code
+            .replace('transport.connect(createHMRHandler(handleMessage));', '/* hmr websocket disabled */;')
+            .replace('transport.connect(createHMRHandler(handleMessage))', '/* hmr websocket disabled */')
+            .replace('this.transport.send(payload).catch((err) => {', 'return; this.transport.send(payload).catch((err) => {')
+            .replace('ws.send(JSON.stringify(data))', 'ws?.send(JSON.stringify(data))');
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.send(patched);
+        } catch (err) {
+          next(err);
         }
-        const patched = result.code
-          .replace('transport.connect(createHMRHandler(handleMessage));', '/* hmr websocket disabled */;')
-          .replace('transport.connect(createHMRHandler(handleMessage))', '/* hmr websocket disabled */')
-          .replace('this.transport.send(payload).catch((err) => {', 'return; this.transport.send(payload).catch((err) => {')
-          .replace('ws.send(JSON.stringify(data))', 'ws?.send(JSON.stringify(data))');
-        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-        res.send(patched);
-      } catch (err) {
-        next(err);
-      }
-    });
+      });
 
-    app.use(vite.middlewares);
+      // Clean up any previously registered dev service worker from earlier sessions.
+      app.get('/dev-sw.js', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(
+          `self.addEventListener('install', () => self.skipWaiting());` +
+            `self.addEventListener('activate', (e) => {` +
+            `  e.waitUntil(self.registration.unregister().then(() => self.clients.matchAll()).then((clients) => clients.forEach((c) => c.navigate(c.url))));` +
+            `});`
+        );
+      });
+
+      app.use(vite.middlewares);
+    }
   }
 
-  const port = Number(process.env.PORT || 3000);
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`War 7ayawi server listening on http://localhost:${port}`);
-    // Start rolling batched coalition role scanner cleanly in the background
-    setTimeout(() => {
-      void getOverviewWithCache(false).catch(() => {});
-    }, 1500);
-    setInterval(() => {
-      void runCoalitionScanStep(1).catch(() => {});
-    }, SCANNER_INTERVAL_MS);
-  });
+  return app;
 }
 
-createApp().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+let cachedApiAppPromise: Promise<express.Express> | null = null;
+export function getVercelExpressApp(): Promise<express.Express> {
+  if (!cachedApiAppPromise) {
+    cachedApiAppPromise = createApp({ withStaticAndVite: false });
+  }
+  return cachedApiAppPromise;
+}
+
+const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+if (!isServerless) {
+  createApp({ withStaticAndVite: true })
+    .then((app) => {
+      const port = Number(process.env.PORT || 3000);
+      app.listen(port, '0.0.0.0', () => {
+        console.log(`War 7ayawi server listening on http://localhost:${port}`);
+        // Start rolling batched coalition role scanner cleanly in the background
+        setTimeout(() => {
+          void getOverviewWithCache(false).catch(() => {});
+        }, 1500);
+        setInterval(() => {
+          void runCoalitionScanStep(1).catch(() => {});
+        }, SCANNER_INTERVAL_MS);
+      });
+    })
+    .catch((err) => {
+      console.error('Failed to start server:', err);
+      process.exit(1);
+    });
+}
