@@ -1,21 +1,21 @@
 import type { CitizenSnapshot } from '../types/warera';
 import type { GameItemImageCode } from './wareraAssets';
 
-// === 1. Loss-per-1000 & Bounty/Contract Calculator ===
+// === 1. Loss-per-1M (Million) & Bounty/Contract Calculator ===
 export interface BountyContractInput {
-  bountyPer1k: number;
-  maxLossPer1k: number;
+  bountyPer1M: number;
+  maxLossPer1M: number;
   contractDamageTarget: number;
-  costPer1kDamage: number;
-  expectedLootPer1k?: number;
+  costPer1MDamage: number;
+  expectedLootPer1M?: number;
 }
 
 export interface BountyContractResult {
-  costPer1k: number;
-  effectiveRevenuePer1k: number;
-  netPer1k: number;
-  lossPer1k: number;
-  breakEvenBountyPer1k: number;
+  costPer1M: number;
+  effectiveRevenuePer1M: number;
+  netPer1M: number;
+  lossPer1M: number;
+  breakEvenBountyPer1M: number;
   withinLossLimit: boolean;
   totalRevenue: number;
   totalCost: number;
@@ -24,36 +24,36 @@ export interface BountyContractResult {
 }
 
 export function calculateBountyContract(input: BountyContractInput): BountyContractResult {
-  const bounty = Math.max(0, Number(input.bountyPer1k || 0));
-  const maxLoss = Math.max(0, Number(input.maxLossPer1k || 0));
+  const bounty = Math.max(0, Number(input.bountyPer1M || 0));
+  const maxLoss = Math.max(0, Number(input.maxLossPer1M || 0));
   const targetDmg = Math.max(0, Number(input.contractDamageTarget || 0));
-  const cost1k = Math.max(0, Number(input.costPer1kDamage || 0));
-  const loot1k = Math.max(0, Number(input.expectedLootPer1k || 0));
+  const cost1M = Math.max(0, Number(input.costPer1MDamage || 0));
+  const loot1M = Math.max(0, Number(input.expectedLootPer1M || 0));
 
-  const effectiveRevenuePer1k = bounty + loot1k;
-  const netPer1k = effectiveRevenuePer1k - cost1k;
-  const lossPer1k = netPer1k < 0 ? Math.abs(netPer1k) : 0;
-  const breakEvenBountyPer1k = Math.max(0, cost1k - loot1k);
-  const withinLossLimit = lossPer1k <= maxLoss;
+  const effectiveRevenuePer1M = bounty + loot1M;
+  const netPer1M = effectiveRevenuePer1M - cost1M;
+  const lossPer1M = netPer1M < 0 ? Math.abs(netPer1M) : 0;
+  const breakEvenBountyPer1M = Math.max(0, cost1M - loot1M);
+  const withinLossLimit = lossPer1M <= maxLoss;
 
-  const thousands = targetDmg / 1000;
-  const totalRevenue = effectiveRevenuePer1k * thousands;
-  const totalCost = cost1k * thousands;
-  const totalNet = netPer1k * thousands;
+  const millions = targetDmg / 1_000_000;
+  const totalRevenue = effectiveRevenuePer1M * millions;
+  const totalCost = cost1M * millions;
+  const totalNet = netPer1M * millions;
 
   let verdictAr = 'صفقة رابحة — نفّذ العقد فوراً';
-  if (netPer1k < 0 && withinLossLimit) {
-    verdictAr = `خسارة مقبولة ضمن الحد (${lossPer1k.toFixed(2)} <= ${maxLoss.toFixed(2)} / 1K)`;
+  if (netPer1M < 0 && withinLossLimit) {
+    verdictAr = `خسارة مقبولة ضمن الحد (${lossPer1M.toFixed(1)} <= ${maxLoss.toFixed(1)} / 1M)`;
   } else if (!withinLossLimit) {
-    verdictAr = `تجاوز حد الخسارة! أوقف الضرب (${lossPer1k.toFixed(2)} > ${maxLoss.toFixed(2)} / 1K)`;
+    verdictAr = `تجاوز حد الخسارة! أوقف الضرب (${lossPer1M.toFixed(1)} > ${maxLoss.toFixed(1)} / 1M)`;
   }
 
   return {
-    costPer1k: Number(cost1k.toFixed(3)),
-    effectiveRevenuePer1k: Number(effectiveRevenuePer1k.toFixed(3)),
-    netPer1k: Number(netPer1k.toFixed(3)),
-    lossPer1k: Number(lossPer1k.toFixed(3)),
-    breakEvenBountyPer1k: Number(breakEvenBountyPer1k.toFixed(3)),
+    costPer1M: Number(cost1M.toFixed(2)),
+    effectiveRevenuePer1M: Number(effectiveRevenuePer1M.toFixed(2)),
+    netPer1M: Number(netPer1M.toFixed(2)),
+    lossPer1M: Number(lossPer1M.toFixed(2)),
+    breakEvenBountyPer1M: Number(breakEvenBountyPer1M.toFixed(2)),
     withinLossLimit,
     totalRevenue: Number(totalRevenue.toFixed(2)),
     totalCost: Number(totalCost.toFixed(2)),

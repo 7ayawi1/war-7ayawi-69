@@ -1,4 +1,4 @@
-import { Award, Check, Download, KeyRound, ShieldAlert, Sliders, Sparkles, X } from 'lucide-react';
+import { Award, Check, Download, KeyRound, Send, ShieldAlert, Sliders, Sparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CitizenSnapshot, CustomRoleRule, SkillKey } from '../types/warera';
 import { evaluatePlayerTitles } from '../lib/playerTitles';
@@ -375,6 +375,16 @@ export function PlayerCardModal({
 }: PlayerCardModalProps) {
   const [cardTheme, setCardTheme] = useState<CardThemeId>('gold');
   const [downloaded, setDownloaded] = useState(false);
+  const [discordOpen, setDiscordOpen] = useState(false);
+  const [webhookUrl, setWebhookUrl] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('war7ayawi_discord_webhook_url') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [discordSending, setDiscordSending] = useState(false);
+  const [discordStatus, setDiscordStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [avatarImg, setAvatarImg] = useState<HTMLImageElement | null>(null);
 
@@ -428,6 +438,51 @@ export function PlayerCardModal({
     document.body.removeChild(a);
     setDownloaded(true);
     setTimeout(() => setDownloaded(false), 2500);
+  }
+
+  async function handleSendPlayerToDiscord() {
+    const trimmed = webhookUrl.trim();
+    if (!trimmed) {
+      setDiscordStatus({ ok: false, text: 'أدخل رابط Discord Webhook أولاً.' });
+      return;
+    }
+    try {
+      window.localStorage.setItem('war7ayawi_discord_webhook_url', trimmed);
+    } catch {
+      // ignore storage errors
+    }
+    setDiscordSending(true);
+    setDiscordStatus(null);
+    const titlesText = evaluated!.titles.map((t) => t.labelAr).join(' · ') || '—';
+    const message = [
+      `**الدولة:** ${citizen!.countryName} | **المستوى:** Lv.${citizen!.level} | **النمط:** ${getPlaystyleLabelAr(citizen!.playstyle)}`,
+      `**الدمج الأسبوعي:** ${formatCompactNumber(citizen!.weeklyDamage)} | **التوتل:** ${formatCompactNumber(citizen!.totalDamage)}`,
+      `**الثروة:** ${formatCompactNumber(citizen!.wealth || 0)} | **الوحدة:** ${citizen!.muName || 'بدون'}`,
+      `**الندرة:** ${evaluated!.rarityLabelAr} (${evaluated!.titles.length})`,
+      `**الألقاب:** ${titlesText}`,
+    ].join('\n');
+
+    try {
+      const res = await fetch('/api/warera/discord-notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          webhookUrl: trimmed,
+          title: `بطاقة المقاتل: ${citizen!.username}`,
+          message,
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) {
+        setDiscordStatus({ ok: false, text: json.error || 'فشل الإرسال إلى Discord.' });
+      } else {
+        setDiscordStatus({ ok: true, text: 'تم إرسال بطاقة اللاعب إلى Discord بنجاح ✓' });
+      }
+    } catch {
+      setDiscordStatus({ ok: false, text: 'تعذر الاتصال بالخادم لإرسال البطاقة.' });
+    } finally {
+      setDiscordSending(false);
+    }
   }
 
   const skillEntries = Object.entries(citizen.skills || {}).filter(
@@ -677,6 +732,41 @@ export function PlayerCardModal({
                 </>
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={() => setDiscordOpen((v) => !v)}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-4 py-2 text-xs font-bold text-indigo-300 hover:bg-indigo-500/20 transition-colors"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>إرسال بطاقة اللاعب إلى Discord</span>
+            </button>
+
+            {discordOpen && (
+              <div className="rounded-xl border border-indigo-500/30 bg-[var(--bg-elevated)] p-3 space-y-2 text-xs">
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={webhookUrl}
+                  onChange={(e) => setWebhookUrl(e.target.value)}
+                  placeholder="https://discord.com/api/webhooks/..."
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)]"
+                />
+                <button
+                  type="button"
+                  disabled={discordSending}
+                  onClick={() => void handleSendPlayerToDiscord()}
+                  className="w-full rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  {discordSending ? 'جارٍ الإرسال...' : 'إرسال الآن'}
+                </button>
+                {discordStatus && (
+                  <p className={`text-[11px] font-semibold ${discordStatus.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {discordStatus.text}
+                  </p>
+                )}
+              </div>
+            )}
 
             {!isBoosted && (
               <p className="flex items-start gap-1.5 text-[11px] text-[var(--text-muted)] leading-relaxed">

@@ -39,27 +39,27 @@ const baseCitizen = (overrides: Partial<CitizenSnapshot> = {}): CitizenSnapshot 
 });
 
 describe('warCalculationsV2', () => {
-  it('detects profitable and stop-loss bounty contracts accurately', () => {
+  it('detects profitable and stop-loss bounty contracts accurately (per 1M)', () => {
     const win = calculateBountyContract({
-      bountyPer1k: 2.5,
-      maxLossPer1k: 0.5,
-      contractDamageTarget: 100_000,
-      costPer1kDamage: 1.8,
-      expectedLootPer1k: 0.3,
+      bountyPer1M: 2500,
+      maxLossPer1M: 500,
+      contractDamageTarget: 2_000_000,
+      costPer1MDamage: 1800,
+      expectedLootPer1M: 300,
     });
     assert.equal(win.withinLossLimit, true);
-    assert.equal(win.netPer1k, 1);
-    assert.equal(win.totalNet, 100);
+    assert.equal(win.netPer1M, 1000);
+    assert.equal(win.totalNet, 2000);
 
     const stop = calculateBountyContract({
-      bountyPer1k: 0.5,
-      maxLossPer1k: 0.3,
-      contractDamageTarget: 50_000,
-      costPer1kDamage: 2.0,
-      expectedLootPer1k: 0,
+      bountyPer1M: 500,
+      maxLossPer1M: 300,
+      contractDamageTarget: 1_500_000,
+      costPer1MDamage: 2000,
+      expectedLootPer1M: 0,
     });
     assert.equal(stop.withinLossLimit, false);
-    assert.equal(stop.lossPer1k, 1.5);
+    assert.equal(stop.lossPer1M, 1500);
   });
 
   it('ranks tiered equipment sets and marks exactly one best-value plan', () => {

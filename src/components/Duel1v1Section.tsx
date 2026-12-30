@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Award, Coins, Flame, Search, Swords } from 'lucide-react';
+import { ArrowLeftRight, Award, Check, Coins, Download, Flame, Search, Send, Swords } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { CitizenSnapshot, CustomRoleRule } from '../types/warera';
 import { countryCodeToFlag, formatCompactNumber } from '../lib/formatters';
@@ -44,6 +44,17 @@ export function Duel1v1Section({
   const [loadingA, setLoadingA] = useState(false);
   const [loadingB, setLoadingB] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [duelPngSaved, setDuelPngSaved] = useState(false);
+  const [discordPanelOpen, setDiscordPanelOpen] = useState(false);
+  const [webhookUrl, setWebhookUrl] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('war7ayawi_discord_webhook_url') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [discordSending, setDiscordSending] = useState(false);
+  const [discordMsg, setDiscordMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const fetchPlayer = async (q: string, slot: 'A' | 'B') => {
     const trimmed = q.trim();
@@ -82,6 +93,164 @@ export function Duel1v1Section({
 
   const titlesA = playerA ? evaluatePlayerTitles(playerA, customRoles) : null;
   const titlesB = playerB ? evaluatePlayerTitles(playerB, customRoles) : null;
+
+  function handleExportDuelPng() {
+    if (!playerA || !playerB || !duel) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 1200;
+    canvas.height = 675;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const bg = ctx.createLinearGradient(0, 0, 1200, 675);
+    bg.addColorStop(0, '#09111f');
+    bg.addColorStop(0.5, '#111d35');
+    bg.addColorStop(1, '#1a1628');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 1200, 675);
+
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(24, 24, 1152, 627);
+
+    // Header
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = 'bold 24px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('WAR 7AYAWI · 1vs1 DUEL FLEX CARD', 600, 74);
+
+    // Players names
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 42px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(playerA.username.slice(0, 18), 70, 155);
+
+    ctx.fillStyle = '#fbbf24';
+    ctx.textAlign = 'right';
+    ctx.fillText(playerB.username.slice(0, 18), 1130, 155);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 20px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${playerA.countryName} · Lv.${playerA.level}`, 70, 190);
+    ctx.textAlign = 'right';
+    ctx.fillText(`${playerB.countryName} · Lv.${playerB.level}`, 1130, 190);
+
+    // VS & probability bar
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 44px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('VS', 600, 162);
+
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(70, 225, 1060, 26);
+    const barW = Math.max(20, Math.min(1040, Math.round((duel.winProbabilityA / 100) * 1060)));
+    ctx.fillStyle = '#0ea5e9';
+    ctx.fillRect(70, 225, barW, 26);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(70 + barW, 225, 1060 - barW, 26);
+
+    ctx.font = 'bold 22px system-ui, sans-serif';
+    ctx.fillStyle = '#7dd3fc';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${duel.winProbabilityA}%`, 70, 282);
+    ctx.fillStyle = '#fcd34d';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${duel.winProbabilityB}%`, 1130, 282);
+
+    // Stats rows
+    const rows: Array<[string, string, string]> = [
+      ['Weekly Damage', formatCompactNumber(playerA.weeklyDamage), formatCompactNumber(playerB.weeklyDamage)],
+      ['Total Damage', formatCompactNumber(playerA.totalDamage), formatCompactNumber(playerB.totalDamage)],
+      ['Wealth', formatCompactNumber(playerA.wealth || 0), formatCompactNumber(playerB.wealth || 0)],
+      ['Bounty', formatCompactNumber(playerA.bountyTotal || 0), formatCompactNumber(playerB.bountyTotal || 0)],
+      ['Weekly Rank', formatRank(playerA.weeklyRank), formatRank(playerB.weeklyRank)],
+    ];
+
+    let y = 345;
+    for (const [label, va, vb] of rows) {
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(70, y - 30, 1060, 44);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'bold 22px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(va, 96, y);
+      ctx.textAlign = 'right';
+      ctx.fillText(vb, 1104, y);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '600 18px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, 600, y);
+      y += 54;
+    }
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '500 18px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    const winnerText =
+      duel.winner === 'draw'
+        ? 'Close Matchup'
+        : `Projected Edge: ${duel.winner === 'A' ? playerA.username : playerB.username}`;
+    ctx.fillText(`${winnerText}  ·  warera.io  ·  War 7ayawi Analytics`, 600, 622);
+
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = `war7ayawi-duel-${playerA.username}-vs-${playerB.username}.png`.replace(/[^A-Za-z0-9_.-]/g, '_');
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setDuelPngSaved(true);
+    window.setTimeout(() => setDuelPngSaved(false), 2500);
+  }
+
+  async function handleSendDuelToDiscord() {
+    if (!playerA || !playerB || !duel) return;
+    const trimmed = webhookUrl.trim();
+    if (!trimmed) {
+      setDiscordMsg({ ok: false, text: 'أدخل رابط Discord Webhook أولاً.' });
+      return;
+    }
+    try {
+      window.localStorage.setItem('war7ayawi_discord_webhook_url', trimmed);
+    } catch {
+      // ignore storage errors
+    }
+    setDiscordSending(true);
+    setDiscordMsg(null);
+    const winnerLabel =
+      duel.winner === 'draw'
+        ? 'تعادل متقارب جداً'
+        : `الأفضلية المتوقعة لـ **${duel.winner === 'A' ? playerA.username : playerB.username}**`;
+    const message = [
+      `⚔️ **${playerA.username}** (${duel.winProbabilityA}%) VS **${playerB.username}** (${duel.winProbabilityB}%)`,
+      winnerLabel,
+      `**الدمج الأسبوعي:** ${formatCompactNumber(playerA.weeklyDamage)} مقابل ${formatCompactNumber(playerB.weeklyDamage)}`,
+      `**التوتل الكلي:** ${formatCompactNumber(playerA.totalDamage)} مقابل ${formatCompactNumber(playerB.totalDamage)}`,
+      `**الثروة:** ${formatCompactNumber(playerA.wealth || 0)} مقابل ${formatCompactNumber(playerB.wealth || 0)}`,
+    ].join('\n');
+
+    try {
+      const res = await fetch('/api/warera/discord-notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          webhookUrl: trimmed,
+          title: `نتيجة مبارزة 1vs1: ${playerA.username} ضد ${playerB.username}`,
+          message,
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) {
+        setDiscordMsg({ ok: false, text: json.error || 'فشل الإرسال إلى Discord.' });
+      } else {
+        setDiscordMsg({ ok: true, text: 'تم إرسال نتيجة المبارزة إلى Discord بنجاح ✓' });
+      }
+    } catch {
+      setDiscordMsg({ ok: false, text: 'تعذر الاتصال بالخادم.' });
+    } finally {
+      setDiscordSending(false);
+    }
+  }
 
   const statusPill = (p: CitizenSnapshot) => {
     if (p.isPilled) {
@@ -326,6 +495,51 @@ export function Duel1v1Section({
                     {r}
                   </span>
                 ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3">
+              <button
+                type="button"
+                onClick={handleExportDuelPng}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-500"
+              >
+                {duelPngSaved ? <Check className="h-3.5 w-3.5" /> : <Download className="h-3.5 w-3.5" />}
+                <span>{duelPngSaved ? 'تم حفظ بطاقة المبارزة!' : 'تصدير بطاقة المبارزة (PNG)'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDiscordPanelOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3.5 py-2 text-xs font-bold text-indigo-300 hover:bg-indigo-500/25"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>إرسال النتيجة إلى Discord</span>
+              </button>
+            </div>
+
+            {discordPanelOpen && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-indigo-500/30 bg-[var(--bg-elevated)] p-3 text-xs">
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={webhookUrl}
+                  onChange={(e) => setWebhookUrl(e.target.value)}
+                  placeholder="https://discord.com/api/webhooks/..."
+                  className="min-w-[220px] flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono text-[11px] text-[var(--text-primary)]"
+                />
+                <button
+                  type="button"
+                  disabled={discordSending}
+                  onClick={() => void handleSendDuelToDiscord()}
+                  className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  {discordSending ? 'جارٍ الإرسال...' : 'إرسال الآن'}
+                </button>
+                {discordMsg && (
+                  <span className={`w-full text-[11px] font-semibold ${discordMsg.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {discordMsg.text}
+                  </span>
+                )}
               </div>
             )}
           </section>

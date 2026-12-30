@@ -449,7 +449,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'blueprint' && <WarBlueprintSection />}
+          {activeTab === 'blueprint' && <WarBlueprintSection overview={overview} />}
         </>
       ) : null}
 

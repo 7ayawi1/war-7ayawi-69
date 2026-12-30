@@ -56,12 +56,22 @@ export function citizenToUnifiedProfile(
   citizen: CitizenSnapshot,
   prev: UnifiedPlayerProfile = DEFAULT_UNIFIED_PROFILE
 ): UnifiedPlayerProfile {
+  const companiesLevel = citizen.skills?.companies;
+  const managementLevel = citizen.skills?.management;
   return {
     ...prev,
     username: citizen.username,
     userId: citizen.id,
     level: Math.max(1, citizen.level || prev.level),
     playstyle: citizen.playstyle || prev.playstyle,
+    companiesOwned:
+      typeof companiesLevel === 'number'
+        ? Math.max(0, Math.min(12, companiesLevel))
+        : prev.companiesOwned,
+    workersCount:
+      typeof managementLevel === 'number'
+        ? Math.max(0, Math.min(25, managementLevel))
+        : prev.workersCount,
     skills: {
       ...prev.skills,
       ...citizen.skills,

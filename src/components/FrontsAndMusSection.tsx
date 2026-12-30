@@ -123,7 +123,7 @@ export function FrontsAndMusSection({
   const [ccAmmoPrice, setCcAmmoPrice] = useState<number>(1.8);
   const [ccFoodPrice, setCcFoodPrice] = useState<number>(12);
   const [ccPillPrice, setCcPillPrice] = useState<number>(420);
-  const [ccBountyRate, setCcBountyRate] = useState<number>(28);
+  const [ccBountyRate, setCcBountyRate] = useState<number>(28000);
   const [ccHqPct, setCcHqPct] = useState<number>(25);
 
   const combatCost = useMemo(
@@ -138,7 +138,7 @@ export function FrontsAndMusSection({
         hitsPerFood: 4,
         pillUnitPrice: ccPillPrice,
         pillsUsed: 1,
-        bountyPer1000Damage: ccBountyRate,
+        bountyPer1000Damage: ccBountyRate / 1000,
         muHqBonusPercent: ccHqPct,
       }),
     [ccAvgHit, ccHits, ccWeaponPrice, ccAmmoPrice, ccFoodPrice, ccPillPrice, ccBountyRate, ccHqPct]
@@ -984,8 +984,8 @@ export function FrontsAndMusSection({
               <input type="number" value={ccHits} onChange={(e) => setCcHits(Number(e.target.value) || 1)} className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1.5 font-mono-num text-[var(--text-primary)]" />
             </label>
             <label className="space-y-1">
-              <span className="text-[var(--text-muted)]">مكافأة لكل 1K</span>
-              <input type="number" value={ccBountyRate} onChange={(e) => setCcBountyRate(Number(e.target.value) || 0)} className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1.5 font-mono-num text-[var(--text-primary)]" />
+              <span className="text-[var(--text-muted)]">مكافأة لكل 1M (مليون)</span>
+              <input type="number" step="100" value={ccBountyRate} onChange={(e) => setCcBountyRate(Number(e.target.value) || 0)} className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1.5 font-mono-num text-[var(--text-primary)]" />
             </label>
             <label className="space-y-1">
               <span className="text-[var(--text-muted)]">علاوة HQ %</span>

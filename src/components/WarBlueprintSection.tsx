@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import type { OverviewPayload } from '../types/warera';
+import { PriorityToolsOperationsHub } from './PriorityToolsOperationsHub';
 import { GameItemIcon } from './WarEraIcons';
 import { getRarityMeta } from '../lib/wareraAssets';
 
@@ -19,148 +21,50 @@ interface RefinedProposal {
 
 const REFINED_TOP_10_PROPOSALS: RefinedProposal[] = [
   {
-    id: 'prop-01',
-    rank: '01',
-    priority: 'P0',
-    priorityLabel: 'أولوية قصوى P0',
-    badgeClass: 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300',
-    expectedPhase: 'خلال 24 ساعة',
-    category: 'الاستخبارات والإنذار المبكر',
-    title: 'رادار الهجمات المباغتة وإنذار الجبهات الحية (Live Battle Radar & Night Drop Alert)',
-    objective: 'مراقبة فورية لجميع جبهات العراق ودول المحور (لبنان، عمان، الإمارات) والإنذار اللحظي عند هبوط الدمج أو هجوم ليلي مفاجئ من الخصم.',
-    uiLook: 'شريط نبضي علوي (Red/Amber Beacon) يظهر عدد الجبهات المهددة + نافذة منبثقة تفاعلية تعرض الدقائق المتبقية لانقلاب المعركة (Flip Time Countdown).',
-    fieldBenefit: 'حماية المناطق الاستراتيجية ومصادر النفط والورق من السقوط أثناء غياب القادة ومنع المباغتات الليلية وخسارة النقاط.',
-    techMechanism: 'استطلاع دوري لخوارزمية forecastBattleOutcome ومعدل DPM للطرفين كل 30 ثانية، مع إشعار صوتي/بصري فوري عند هبوط فارق الأمان دون 15%.',
-  },
-  {
     id: 'prop-02',
     rank: '02',
     priority: 'P0',
-    priorityLabel: 'أولوية قصوى P0',
+    priorityLabel: 'معتمد ومُنفّذ (لكل 1M)',
     badgeClass: 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300',
-    expectedPhase: 'خلال 24 ساعة',
+    expectedPhase: 'جاهز الآن',
     category: 'القتال والتمويل',
-    title: 'صياد العقود والباونتي الذكي اللحظي (Smart Bounty Hunter & Profit Matcher)',
-    objective: 'فلترة ومطابقة عقود الجبهات المفتوحة مع جاهزية المقاتل الحالية (طاقته، صحته، سلاحه، ونوعه حربي/لوتر) لضمان ربحية كل ضربة.',
-    uiLook: 'كروت سريعة "أفضل عقود رابحة لجاهزيتك الآن" ترتب الجبهات حسب أعلى عائد صافي بعد طرح تكلفة الذخيرة والطعام بدقة.',
-    fieldBenefit: 'منع المقاتلين من الضرب في عقود خاسرة مالياً وضمان حصول كل عضو على أعلى كسب للعملة واللوت والجوائز.',
-    techMechanism: 'تغذية معادلة calculateBountyContract الحية برصيد طاقة اللاعب وسعر ذخيرة السوق، واستبعاد أي عقد يتجاوز حد الخسارة المحدد لكل 1000 دمج.',
-  },
-  {
-    id: 'prop-03',
-    rank: '03',
-    priority: 'P0',
-    priorityLabel: 'أولوية قصوى P0',
-    badgeClass: 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300',
-    expectedPhase: 'خلال 24-48 ساعة',
-    category: 'التنسيق الحربي والكبسولات',
-    title: 'منسق هجمات الكبسولة الموحدة لساعة الصفر (Coordinated Pill Drop Hub)',
-    objective: 'توحيد توقيت كبسلة أعضاء الوحدة والتحالف لشن هجمة كاسحة (Mass Drop) بدمج مضاعف (+60%) في نفس الساعة لحسم المعارك الكبرى.',
-    uiLook: 'غرفة عمليات حية تضم مؤقت عد تنازلي لساعة الصفر (Zero Hour)، جدول بأسماء الأعضاء المستعدين للكبسولة وزر تأكيد الحضور (Ready Check).',
-    fieldBenefit: 'تركيز 30-80 مليون دمج خلال نافذة 15 دقيقة فقط لكسر دفاعات الخصم في جولات الحسم بدل تشتت ضرب الأعضاء الفردي غير المنسق.',
-    techMechanism: 'قراءة حالة isPillReady و hungerCurrent من فحص الحسابات، وإتاحة إشعار بنقرة واحدة لنسخ أمر الهجمة وتوقيتها لديسكورد التحالف.',
+    title: 'صياد العقود والباونتي الذكي (لكل مليون دمج · 1M)',
+    objective: 'مقارنة عقود الجبهات المفتوحة مع تكلفتك وحد الخسارة المقبول لكل 1,000,000 دمج (بدلاً من 1K) لضمان ربحية كل عقد.',
+    uiLook: 'قائمة فورية تحسب الصافي ونقطة التعادل لكل 1M وقرار واضح (مقبول / أوقف الضرب).',
+    fieldBenefit: 'منع المقاتلين من الضرب في عقود خاسرة مالياً وحساب الأرقام بالمليون كما يتداولها اللاعبون فعلياً.',
+    techMechanism: 'دالة calculateBountyContract لكل مليون دمج (1M) مربوطة مباشرةً بالجبهات الحية في الواجهة.',
   },
   {
     id: 'prop-04',
     rank: '04',
     priority: 'P1',
-    priorityLabel: 'أولوية عالية P1',
-    badgeClass: 'border-cyan-500/40 bg-cyan-500/20 text-cyan-300',
-    expectedPhase: 'بعد الإطلاق بـ 48 ساعة',
+    priorityLabel: 'معتمد ومُنفّذ',
+    badgeClass: 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300',
+    expectedPhase: 'جاهز الآن',
     category: 'المجتمع والديسكورد',
-    title: 'نظام تصدير كروت اللاعبين والمبارزات للديسكورد (Social Flex Cards & Discord Webhook)',
-    objective: 'توليد صور رسمية احترافية بضغطة زر لبطاقة المقاتل، بطاقة الفوز في الـ 1vs1، والألقاب الخمسة لمشاركتها على ديسكورد وتيليجرام.',
-    uiLook: 'زر "تصدير بطاقة المعركة (PNG)" مع إطار ذهبي فخم وشعار العراق و War 7ayawi وخلفية داكنة جاهزة للمشاركة الفورية.',
-    fieldBenefit: 'رفع الروح المعنوية، تشجيع التنافس الداخلي بين المقاتلين، وجذب لاعبين جدد للتحالف من خلال استعراض الرانكات والألقاب.',
-    techMechanism: 'محرك Canvas 2D في المتصفح يرسم الصورة محلياً بدقة فائقة دون الحاجة لسيرفر، مع زر إرسال مباشر عبر Webhook لديسكورد الوحدة.',
+    title: 'تصدير كروت اللاعبين والمبارزات (PNG) وإرسال Discord Webhook الحقيقي',
+    objective: 'توليد صور PNG جاهزة للمشاركة من بطاقة اللاعب ومن حلبة 1vs1 مع إرسال فعلي إلى قناة Discord.',
+    uiLook: 'أزرار تحميل PNG وإرسال مباشر إلى Discord داخل نافذة اللاعب وحلبة المبارزة ومركز الأدوات.',
+    fieldBenefit: 'تشجيع التنافس ومشاركة الإنجازات والألقاب بضغطة زر بدون لقطات شاشة يدوية.',
+    techMechanism: 'Canvas 2D لتوليد PNG محلياً في المتصفح + مسار /api/warera/discord-notify الفعلي.',
   },
   {
     id: 'prop-05',
     rank: '05',
     priority: 'P1',
-    priorityLabel: 'أولوية عالية P1',
-    badgeClass: 'border-cyan-500/40 bg-cyan-500/20 text-cyan-300',
-    expectedPhase: 'خلال الأسبوع الأول',
+    priorityLabel: 'معتمد ومُنفّذ',
+    badgeClass: 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300',
+    expectedPhase: 'جاهز الآن',
     category: 'البيانات والأرشيف التاريخي',
-    title: 'أتمتة الأرشيف وسجلات النمو التاريخية 7 / 30 / 90 يوماً (Daily Historical Snapshots)',
-    objective: 'حفظ لقطة يومية تلقائية لكل مواطن ووحدة عراقية في قاعدة البيانات لرسم منحنى النمو الحقيقي بدلاً من التقدير الرياضي.',
-    uiLook: 'رسوم بيانية تفاعلية (Area Charts) في بطاقة اللاعب تظهر تطور الدمج الأسبوعي وصعود الثروة يوماً بيوم مع نسبة الزيادة المئوية.',
-    fieldBenefit: 'كشف اللاعبين الأكثر تطوراً والتزاماً، وتحديد الحسابات التي تراجعت لتقديم الدعم أو إعادة تدوير العتاد.',
-    techMechanism: 'مشغل Cron مجدول يومياً في منتصف الليل يخزن dailyDamage و wealth و level في Firestore/Neon لكل من يبحث عنه المستخدم.',
-  },
-  {
-    id: 'prop-06',
-    rank: '06',
-    priority: 'P1',
-    priorityLabel: 'أولوية عالية P1',
-    badgeClass: 'border-cyan-500/40 bg-cyan-500/20 text-cyan-300',
-    expectedPhase: 'خلال الأسبوع الأول',
-    category: 'الحكومة والمالية العسكرية',
-    title: 'موزع إمدادات وتمويل الدولة العسكري (State Military Requisition Hub)',
-    objective: 'أتمتة طلبات السلاح والذخيرة والكبسولات من خزينة الدولة وقيادة الجيش وتوجيهها للمقاتلين المؤثرين فقط.',
-    uiLook: 'نافذة "طلب عتاد لمعركة حاسمة" للمقاتل، تقابلها لوحة موافقة سريعة للرئيس والوزراء تبيّن دمج اللاعب التراكمي وجدوى دعمه.',
-    fieldBenefit: 'إنهاء التوزيع العشوائي لأموال الدولة ومنع تسريب العتاد للحسابات الخاملة، مع توجيه الصرف للجبهات ذات الأولوية الوطنية.',
-    techMechanism: 'ربط طلب التمويل مباشرة مع رانك اللاعب ومستوى انضباطه في أوامر الدولة، مع سجل شفاف لحركة الخزينة العسكرية.',
-  },
-  {
-    id: 'prop-07',
-    rank: '07',
-    priority: 'P1',
-    priorityLabel: 'أولوية عالية P1',
-    badgeClass: 'border-cyan-500/40 bg-cyan-500/20 text-cyan-300',
-    expectedPhase: 'خلال 5-7 أيام',
-    category: 'الاقتصاد ودول البروكسي',
-    title: 'حاسبة مقايضة وتجارة الموارد بين دول المحور (Proxy Resource Barter Matrix)',
-    objective: 'تنظيم تبادل النفط، الورق، الفولاذ، والمواد الخام بين العراق ولبنان وعمان والإمارات بدون دفع ضريبة السوق (Market Tax).',
-    uiLook: 'مصفوفة مقايضة حية تعرض أسعار التكافؤ (كم طن نفط يساوي 1000 ورقة أو 500 فولاذ؟) مع إبراز كميات المخزون في كل دولة.',
-    fieldBenefit: 'خفض كلفة تشغيل المصانع العراقية وتوفير موارد التطوير لدول البروكسي بأقل تكلفة ممكنة وبلا استنزاف للعملة.',
-    techMechanism: 'جلب أسعار itemTrading اللحظية واحتساب معدل التبادل العادل (Fair Trade Ratio) بعد خصم ضريبة كل دولة من طرفي التبادل.',
-  },
-  {
-    id: 'prop-08',
-    rank: '08',
-    priority: 'P2',
-    priorityLabel: 'أولوية متوسطة P2',
-    badgeClass: 'border-amber-500/40 bg-amber-500/20 text-amber-300',
-    expectedPhase: 'الأسبوع الثاني',
-    category: 'دوري الوحدات والترقية',
-    title: 'نظام تقييم كفاءة الوحدات العسكرية والترقية الذاتية (MU Performance & Promotion Radar)',
-    objective: 'قياس أداء وحدات العراق (United Iraqi Force وغيرها) مقابل وحدات الماستر والدايموند واقتراح خطة الترقية لدوري أعلى.',
-    uiLook: 'لوحة مقارنة رادار تقيس: معدل دمج الأعضاء، نسبة المكبسلين، كفاءة المقر الرئيسي HQ، والمهاجع Dormitory، مع زر اقتراح ترقية سريع.',
-    fieldBenefit: 'تسريع صعود وحدات العراق لدوري Master لكسب جوائز الذهب الأسبوعية (Gold Pot) والمكانة العالمية.',
-    techMechanism: 'خوارزمية calculateMuUpgradePlan تحسب بالضبط كم عضواً إضافياً وما مستوى الـ HQ المطلوب لتخطي حاجز الترقية التالي.',
-  },
-  {
-    id: 'prop-09',
-    rank: '09',
-    priority: 'P2',
-    priorityLabel: 'أولوية متوسطة P2',
-    badgeClass: 'border-amber-500/40 bg-amber-500/20 text-amber-300',
-    expectedPhase: 'الأسبوع الثاني',
-    category: 'المجندون وبناء القوة البشرية',
-    title: 'أكاديمية تدريب وتسريع نمو المبتدئين دون مستوى 20 (Recruit Fast-Track Academy)',
-    objective: 'برنامج تسريع وتوجيه للمواطنين العراقيين الجدد (Lv.1 - Lv.20) لرفع مستواهم خلال أقل من 10 أيام ليصبحوا مقاتلين فعالين.',
-    uiLook: 'لوحة مهام تفاعلية (Interactive Quests) تعرض بالصور التوضيحية خطوات العمل اليومي، الأكل الصحيح، وتجنب حرق المهارات في غير موضعها.',
-    fieldBenefit: 'مضاعفة عدد المقاتلين الفعليين في العراق وخفض نسبة الحسابات المتروكة بسبب قلة الفهم لقوانين اللعبة.',
-    techMechanism: 'تتبع مهارات المجندين المحدثة عبر الـ API وتقديم نصائح ديناميكية ذكية تنبهه عند امتلاء شريط الطاقة أو الجوع.',
-  },
-  {
-    id: 'prop-10',
-    rank: '10',
-    priority: 'P2',
-    priorityLabel: 'أولوية متوسطة P2',
-    badgeClass: 'border-amber-500/40 bg-amber-500/20 text-amber-300',
-    expectedPhase: 'الأسبوع الثاني',
-    category: 'المحاكاة والتخطيط الاستراتيجي',
-    title: 'محاكي استراتيجيات الحرب الشاملة والسيناريوهات البديلة (What-If War Sandbox)',
-    objective: 'محاكاة نتائج المعارك الكبرى قبل أن تبدأ بافتراض سيناريوهات مختلفة (ماذا لو دخل حلفاء إضافيون؟ كم يكلفنا قلب جولة خاسرة؟).',
-    uiLook: 'مختبر تكتيكي تفاعلي يتيح تعديل عدد المقاتلين، نسبة الكبسلة، وسعر الذخيرة عبر منزلقات سلسة لرؤية خط الضرر المتوقع واحتمال الفوز.',
-    fieldBenefit: 'مساعدة قيادة التحالف على اتخاذ قرار الهجوم أو الانسحاب التكتيكي بناءً على حسابات علمية وميزانية دقيقة بلا مفاجآت مكلفة.',
-    techMechanism: 'دمج معادلات forecastBattleOutcome و calculatePotentialDamage مع حاسبة الاستهلاك لحساب تكلفة النصر المحتملة بهامش خطأ أدنى.',
+    title: 'الأرشيف اليومي وسجلات النمو الحقيقية 7 / 30 / 90 يوماً',
+    objective: 'حفظ لقطات يومية فعلية للعراق والتحالف في Firestore ورسم منحنى النمو الحقيقي بدون أرقام وهمية.',
+    uiLook: 'أزرار 7 / 30 / 90 يوماً مع مؤشر النمو المئوي الفعلي وزر حفظ لقطة اليوم.',
+    fieldBenefit: 'رصد التقدم الحقيقي عبر الزمن ومعرفة صعود أو هبوط الدمج والثروة بدقة.',
+    techMechanism: 'مجموعة history_snapshots في Firestore مع استرجاع وحفظ فوري.',
   },
 ];
 
-export function WarBlueprintSection() {
+export function WarBlueprintSection({ overview }: { overview?: OverviewPayload } = {}) {
   const [selectedPriority, setSelectedPriority] = useState<'all' | 'P0' | 'P1' | 'P2'>('all');
 
   const filteredProposals = useMemo(() => {
@@ -376,10 +280,9 @@ export function WarBlueprintSection() {
           <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1 text-xs">
             {(
               [
-                { id: 'all', label: 'جميع الاقتراحات (10)' },
-                { id: 'P0', label: 'أولوية قصوى P0 (3)' },
-                { id: 'P1', label: 'أولوية عالية P1 (4)' },
-                { id: 'P2', label: 'أولوية متوسطة P2 (3)' },
+                { id: 'all', label: 'المعتمدة والمُنفذة (3)' },
+                { id: 'P0', label: 'الباونتي لكل 1M (1)' },
+                { id: 'P1', label: 'Discord والأرشيف (2)' },
               ] as const
             ).map((filter) => (
               <button
@@ -398,8 +301,11 @@ export function WarBlueprintSection() {
           </div>
         </div>
 
-        {/* 10 Proposals Grid */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* Live Approved Tools Hub (#2 per 1M, #4 Real Discord, #5 Real Firestore Snapshots) */}
+        <PriorityToolsOperationsHub overview={overview} />
+
+        {/* Approved Proposals Summary Grid */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           {filteredProposals.map((item) => (
             <div
               key={item.id}

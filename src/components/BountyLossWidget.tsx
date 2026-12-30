@@ -4,26 +4,26 @@ import { calculateBountyContract } from '../lib/warCalculationsV2';
 import { formatCompactNumber } from '../lib/formatters';
 
 interface BountyLossWidgetProps {
-  defaultCostPer1k?: number;
+  defaultCostPer1M?: number;
 }
 
-export function BountyLossWidget({ defaultCostPer1k = 1.85 }: BountyLossWidgetProps) {
-  const [bountyPer1k, setBountyPer1k] = useState<number>(1.6);
-  const [maxLossPer1k, setMaxLossPer1k] = useState<number>(0.45);
-  const [costPer1kDamage, setCostPer1kDamage] = useState<number>(defaultCostPer1k);
-  const [expectedLootPer1k, setExpectedLootPer1k] = useState<number>(0.25);
+export function BountyLossWidget({ defaultCostPer1M = 1850 }: BountyLossWidgetProps) {
+  const [bountyPer1M, setBountyPer1M] = useState<number>(1600);
+  const [maxLossPer1M, setMaxLossPer1M] = useState<number>(450);
+  const [costPer1MDamage, setCostPer1MDamage] = useState<number>(defaultCostPer1M);
+  const [expectedLootPer1M, setExpectedLootPer1M] = useState<number>(250);
   const [contractDamageTarget, setContractDamageTarget] = useState<number>(2_000_000);
 
   const result = useMemo(
     () =>
       calculateBountyContract({
-        bountyPer1k,
-        maxLossPer1k,
+        bountyPer1M,
+        maxLossPer1M,
         contractDamageTarget,
-        costPer1kDamage,
-        expectedLootPer1k,
+        costPer1MDamage,
+        expectedLootPer1M,
       }),
-    [bountyPer1k, maxLossPer1k, contractDamageTarget, costPer1kDamage, expectedLootPer1k]
+    [bountyPer1M, maxLossPer1M, contractDamageTarget, costPer1MDamage, expectedLootPer1M]
   );
 
   return (
@@ -32,17 +32,17 @@ export function BountyLossWidget({ defaultCostPer1k = 1.85 }: BountyLossWidgetPr
         <div>
           <h2 className="flex items-center gap-2 text-base font-extrabold text-[var(--text-primary)]">
             <Coins className="h-5 w-5 text-[var(--accent-primary)]" />
-            حاسبة حد الخسارة لكل 1000 دمج وقيمة الباونتي / العقد
+            حاسبة حد الخسارة لكل مليون دمج (1M) وقيمة الباونتي / العقد
           </h2>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-            حدّد أقصى خسارة مقبولة لكل 1K دمج ومبلغ العقد ليعطيك قرار التنفيذ أو الإيقاف الفوري.
+            حدّد أقصى خسارة مقبولة لكل مليون دمج ومبلغ العقد ليعطيك قرار التنفيذ أو الإيقاف الفوري.
           </p>
         </div>
 
         <span
           className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
             result.withinLossLimit
-              ? result.netPer1k >= 0
+              ? result.netPer1M >= 0
                 ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-400'
                 : 'border-amber-500/60 bg-amber-500/15 text-amber-300'
               : 'border-rose-500/60 bg-rose-500/15 text-rose-400'
@@ -59,49 +59,49 @@ export function BountyLossWidget({ defaultCostPer1k = 1.85 }: BountyLossWidgetPr
 
       <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-5">
         <label className="space-y-1">
-          <span className="text-[var(--text-muted)]">الباونتي لكل 1K</span>
+          <span className="text-[var(--text-muted)]">الباونتي لكل 1M</span>
           <input
             type="number"
-            step="0.05"
+            step="50"
             min={0}
-            value={bountyPer1k}
-            onChange={(e) => setBountyPer1k(Math.max(0, Number(e.target.value) || 0))}
+            value={bountyPer1M}
+            onChange={(e) => setBountyPer1M(Math.max(0, Number(e.target.value) || 0))}
             className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-[var(--text-primary)]"
           />
         </label>
 
         <label className="space-y-1">
-          <span className="text-[var(--text-muted)]">حد الخسارة لكل 1K</span>
+          <span className="text-[var(--text-muted)]">حد الخسارة لكل 1M</span>
           <input
             type="number"
-            step="0.05"
+            step="25"
             min={0}
-            value={maxLossPer1k}
-            onChange={(e) => setMaxLossPer1k(Math.max(0, Number(e.target.value) || 0))}
+            value={maxLossPer1M}
+            onChange={(e) => setMaxLossPer1M(Math.max(0, Number(e.target.value) || 0))}
             className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-[var(--text-primary)]"
           />
         </label>
 
         <label className="space-y-1">
-          <span className="text-[var(--text-muted)]">تكلفتك لكل 1K</span>
+          <span className="text-[var(--text-muted)]">تكلفتك لكل 1M</span>
           <input
             type="number"
-            step="0.05"
+            step="50"
             min={0}
-            value={costPer1kDamage}
-            onChange={(e) => setCostPer1kDamage(Math.max(0, Number(e.target.value) || 0))}
+            value={costPer1MDamage}
+            onChange={(e) => setCostPer1MDamage(Math.max(0, Number(e.target.value) || 0))}
             className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-[var(--text-primary)]"
           />
         </label>
 
         <label className="space-y-1">
-          <span className="text-[var(--text-muted)]">لوت متوقع لكل 1K</span>
+          <span className="text-[var(--text-muted)]">لوت متوقع لكل 1M</span>
           <input
             type="number"
-            step="0.05"
+            step="25"
             min={0}
-            value={expectedLootPer1k}
-            onChange={(e) => setExpectedLootPer1k(Math.max(0, Number(e.target.value) || 0))}
+            value={expectedLootPer1M}
+            onChange={(e) => setExpectedLootPer1M(Math.max(0, Number(e.target.value) || 0))}
             className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-[var(--text-primary)]"
           />
         </label>
@@ -110,7 +110,7 @@ export function BountyLossWidget({ defaultCostPer1k = 1.85 }: BountyLossWidgetPr
           <span className="text-[var(--text-muted)]">كمية العقد (دمج)</span>
           <input
             type="number"
-            step="100000"
+            step="500000"
             min={0}
             value={contractDamageTarget}
             onChange={(e) => setContractDamageTarget(Math.max(0, Number(e.target.value) || 0))}
@@ -121,21 +121,21 @@ export function BountyLossWidget({ defaultCostPer1k = 1.85 }: BountyLossWidgetPr
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
-          <span className="block text-[11px] text-[var(--text-muted)]">صافي لكل 1K دمج</span>
+          <span className="block text-[11px] text-[var(--text-muted)]">صافي لكل 1M دمج</span>
           <span
             className={`font-mono-num text-lg font-extrabold ${
-              result.netPer1k >= 0 ? 'text-emerald-400' : 'text-rose-400'
+              result.netPer1M >= 0 ? 'text-emerald-400' : 'text-rose-400'
             }`}
           >
-            {result.netPer1k >= 0 ? '+' : ''}
-            {result.netPer1k.toFixed(2)}
+            {result.netPer1M >= 0 ? '+' : ''}
+            {result.netPer1M.toFixed(1)}
           </span>
         </div>
 
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
-          <span className="block text-[11px] text-[var(--text-muted)]">باونتي نقطة التعادل</span>
+          <span className="block text-[11px] text-[var(--text-muted)]">باونتي التعادل (لكل 1M)</span>
           <span className="font-mono-num text-lg font-extrabold text-[var(--accent-primary)]">
-            {result.breakEvenBountyPer1k.toFixed(2)}
+            {result.breakEvenBountyPer1M.toFixed(1)}
           </span>
         </div>
 

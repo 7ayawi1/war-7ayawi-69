@@ -1,10 +1,13 @@
-import { useMemo, useState } from 'react';
-import { Download, Radar, UserCheck } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Download, Loader2, Radar, Search, UserCheck } from 'lucide-react';
 import type { CitizenSnapshot, OverviewPayload, PlaystyleMode, UnifiedPlayerProfile } from '../types/warera';
 import type { NavTab } from './WorkspaceShell';
 import { calculatePotentialDamage } from '../lib/communityToolsMath';
 import { getPlaystyleLabelAr, getTierLabelAr } from '../lib/countryNamesAr';
 import { countryCodeToFlag, formatCompactNumber, formatExactNumber } from '../lib/formatters';
+import { citizenToUnifiedProfile } from '../lib/playerProfile';
+import { getWarEraRequestHeaders } from '../lib/wareraApiKey';
+import { EntityAvatar } from './EntityAvatar';
 import { SkillIcon } from './WarEraIcons';
 
 interface OverviewSectionProps {
@@ -30,6 +33,212 @@ export function OverviewSection({
   const [potScope, setPotScope] = useState<'iraq' | 'alliance'>('iraq');
   const [mobRatePct, setMobRatePct] = useState(70);
   const [profileSavedToast, setProfileSavedToast] = useState(false);
+  const [nameDropdownOpen, setNameDropdownOpen] = useState(false);
+  const [liveSuggestions, setLiveSuggestions] = useState<CitizenSnapshot[]>([]);
+  const [isSearchingName, setIsSearchingName] = useState(false);
+  const [isImportingName, setIsImportingName] = useState(false);
+  const [importStatusMsg, setImportStatusMsg] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
+  const [highlightedIdx, setHighlightedIdx] = useState(-1);
+  const nameBoxRef = useRef<HTMLDivElement | null>(null);
+  const lastImportedNameRef = useRef<string>('');
+  const searchReqSeqRef = useRef(0);
+
+  const localCitizensPool = useMemo(() => {
+    const map = new Map<string, CitizenSnapshot>();
+    const lists = [
+      data.topWeeklyCitizens ?? [],
+      data.topTotalCitizens ?? [],
+      data.topWealthCitizens ?? [],
+      data.iraqCitizensSample ?? [],
+    ];
+    for (const list of lists) {
+      for (const c of list) {
+        if (c?.id && c.username && !map.has(c.id)) {
+          map.set(c.id, c);
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [data]);
+
+  const localSuggestions = useMemo(() => {
+    const q = unifiedProfile.username.trim().toLowerCase();
+    if (!q) return localCitizensPool.slice(0, 6);
+    const matched = localCitizensPool.filter(
+      (c) =>
+        c.username.toLowerCase().includes(q) ||
+        c.id.toLowerCase() === q
+    );
+    matched.sort((a, b) => {
+      const aExact = a.username.toLowerCase() === q ? 1 : 0;
+      const bExact = b.username.toLowerCase() === q ? 1 : 0;
+      if (aExact !== bExact) return bExact - aExact;
+      const aStarts = a.username.toLowerCase().startsWith(q) ? 1 : 0;
+      const bStarts = b.username.toLowerCase().startsWith(q) ? 1 : 0;
+      if (aStarts !== bStarts) return bStarts - aStarts;
+      return (b.weeklyDamage || 0) - (a.weeklyDamage || 0);
+    });
+    return matched.slice(0, 6);
+  }, [localCitizensPool, unifiedProfile.username]);
+
+  const suggestions = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: CitizenSnapshot[] = [];
+    for (const c of [...liveSuggestions, ...localSuggestions]) {
+      if (c?.id && !seen.has(c.id)) {
+        seen.add(c.id);
+        merged.push(c);
+      }
+    }
+    return merged.slice(0, 8);
+  }, [liveSuggestions, localSuggestions]);
+
+  useEffect(() => {
+    function handleOutsideClick(ev: MouseEvent) {
+      if (nameBoxRef.current && !nameBoxRef.current.contains(ev.target as Node)) {
+        setNameDropdownOpen(false);
+        setHighlightedIdx(-1);
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  useEffect(() => {
+    const q = unifiedProfile.username.trim();
+    if (!nameDropdownOpen || q.length < 2 || q === lastImportedNameRef.current) {
+      if (q.length < 2) setLiveSuggestions([]);
+      return;
+    }
+
+    const seq = ++searchReqSeqRef.current;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setIsSearchingName(true);
+      try {
+        const res = await fetch(`/api/warera/lookup-user?q=${encodeURIComponent(q)}`, {
+          headers: getWarEraRequestHeaders(),
+          signal: controller.signal,
+        });
+        if (seq !== searchReqSeqRef.current) return;
+        if (!res.ok) {
+          setLiveSuggestions([]);
+          return;
+        }
+        const json = (await res.json()) as {
+          citizen?: CitizenSnapshot;
+          matches?: CitizenSnapshot[];
+        };
+        const matches =
+          Array.isArray(json.matches) && json.matches.length > 0
+            ? json.matches
+            : json.citizen
+              ? [json.citizen]
+              : [];
+        setLiveSuggestions(matches);
+        setHighlightedIdx(-1);
+      } catch {
+        if (seq === searchReqSeqRef.current) {
+          setLiveSuggestions([]);
+        }
+      } finally {
+        if (seq === searchReqSeqRef.current) {
+          setIsSearchingName(false);
+        }
+      }
+    }, 280);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [unifiedProfile.username, nameDropdownOpen]);
+
+  function applyImportedCitizen(citizen: CitizenSnapshot, sourceNote = 'من اللعبة مباشرة') {
+    const nextProfile = citizenToUnifiedProfile(citizen, unifiedProfile);
+    lastImportedNameRef.current = citizen.username;
+    onUpdateProfile(nextProfile);
+    setNameDropdownOpen(false);
+    setHighlightedIdx(-1);
+    setLiveSuggestions([]);
+    setProfileSavedToast(true);
+    setImportStatusMsg({
+      type: 'ok',
+      text: `تم استيراد بيانات ${citizen.username} (Lv.${citizen.level}) ${sourceNote} ✓`,
+    });
+    window.setTimeout(() => setProfileSavedToast(false), 1800);
+    window.setTimeout(() => setImportStatusMsg(null), 4500);
+  }
+
+  async function importPlayerDirectFromGame(rawQuery: string) {
+    const q = rawQuery.trim();
+    if (!q) return;
+    setIsImportingName(true);
+    setImportStatusMsg(null);
+    setNameDropdownOpen(false);
+    try {
+      const res = await fetch(`/api/warera/lookup-user?q=${encodeURIComponent(q)}`, {
+        headers: getWarEraRequestHeaders(),
+      });
+      if (!res.ok) {
+        let msg = `لم يتم العثور على لاعب باسم "${q}" في WarEra.`;
+        try {
+          const errJson = (await res.json()) as { error?: string };
+          if (errJson?.error) msg = errJson.error;
+        } catch {
+          // keep fallback message
+        }
+        throw new Error(msg);
+      }
+      const json = (await res.json()) as {
+        citizen?: CitizenSnapshot;
+        matches?: CitizenSnapshot[];
+      };
+      const match =
+        (Array.isArray(json.matches) &&
+          json.matches.find((m) => m.username.toLowerCase() === q.toLowerCase())) ||
+        json.citizen ||
+        json.matches?.[0];
+      if (!match) throw new Error(`لم يتم العثور على لاعب باسم "${q}".`);
+      applyImportedCitizen(match, 'مباشرة من WarEra');
+    } catch (err) {
+      setImportStatusMsg({
+        type: 'error',
+        text: (err as Error).message || 'تعذر استيراد اللاعب من اللعبة حالياً.',
+      });
+      window.setTimeout(() => setImportStatusMsg(null), 5000);
+    } finally {
+      setIsImportingName(false);
+    }
+  }
+
+  function handleNameKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'ArrowDown') {
+      if (!nameDropdownOpen) {
+        setNameDropdownOpen(true);
+        return;
+      }
+      if (suggestions.length > 0) {
+        e.preventDefault();
+        setHighlightedIdx((prev) => (prev + 1) % suggestions.length);
+      }
+    } else if (e.key === 'ArrowUp') {
+      if (suggestions.length > 0) {
+        e.preventDefault();
+        setHighlightedIdx((prev) => (prev <= 0 ? suggestions.length - 1 : prev - 1));
+      }
+    } else if (e.key === 'Escape') {
+      setNameDropdownOpen(false);
+      setHighlightedIdx(-1);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (nameDropdownOpen && highlightedIdx >= 0 && suggestions[highlightedIdx]) {
+        applyImportedCitizen(suggestions[highlightedIdx], 'من القائمة المقترحة');
+      } else {
+        void importPlayerDirectFromGame(unifiedProfile.username);
+      }
+    }
+  }
 
   const potActiveCount =
     potScope === 'iraq'
@@ -121,15 +330,99 @@ export function OverviewSection({
         </div>
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 text-xs">
-          <label className="space-y-1">
-            <span className="text-[var(--text-muted)]">الاسم</span>
-            <input
-              type="text"
-              value={unifiedProfile.username}
-              onChange={(e) => onUpdateProfile({ ...unifiedProfile, username: e.target.value })}
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[var(--text-primary)]"
-            />
-          </label>
+          <div ref={nameBoxRef} className="relative space-y-1">
+            <label htmlFor="unified-profile-name" className="flex items-center justify-between text-[var(--text-muted)]">
+              <span>الاسم</span>
+              <span className="text-[10px] opacity-80">Enter للاستيراد</span>
+            </label>
+            <div className="relative">
+              <input
+                id="unified-profile-name"
+                type="text"
+                autoComplete="off"
+                placeholder="اكتب اسم اللاعب..."
+                value={unifiedProfile.username}
+                onFocus={() => setNameDropdownOpen(true)}
+                onKeyDown={handleNameKeyDown}
+                onChange={(e) => {
+                  lastImportedNameRef.current = '';
+                  setNameDropdownOpen(true);
+                  setHighlightedIdx(-1);
+                  onUpdateProfile({ ...unifiedProfile, username: e.target.value });
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] py-1.5 pr-2.5 pl-7 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+              />
+              <button
+                type="button"
+                aria-label="استيراد اللاعب من اللعبة"
+                title="استيراد بيانات اللاعب مباشرة من WarEra"
+                disabled={isImportingName || !unifiedProfile.username.trim()}
+                onClick={() => void importPlayerDirectFromGame(unifiedProfile.username)}
+                className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--accent-primary)] disabled:opacity-40"
+              >
+                {isImportingName || isSearchingName ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" aria-hidden="true" />
+                ) : (
+                  <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+
+            {nameDropdownOpen && (suggestions.length > 0 || isSearchingName || unifiedProfile.username.trim().length >= 2) && (
+              <div
+                role="listbox"
+                aria-label="اقتراحات اللاعبين"
+                className="absolute right-0 top-full z-40 mt-1.5 w-72 max-w-[85vw] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl"
+              >
+                {isSearchingName && suggestions.length === 0 ? (
+                  <div className="flex items-center gap-2 px-3 py-2.5 text-[11px] text-[var(--text-muted)]">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
+                    <span>جارٍ جلب الاقتراحات من WarEra...</span>
+                  </div>
+                ) : suggestions.length === 0 ? (
+                  <div className="px-3 py-2.5 text-[11px] text-[var(--text-muted)]">
+                    لا توجد اقتراحات مطابقة حالياً — اضغط <strong className="text-[var(--text-primary)]">Enter</strong> للبحث والاستيراد المباشر.
+                  </div>
+                ) : (
+                  <ul className="max-h-64 divide-y divide-[var(--border-subtle)] overflow-y-auto">
+                    {suggestions.map((c, idx) => (
+                      <li key={c.id} role="option" aria-selected={idx === highlightedIdx}>
+                        <button
+                          type="button"
+                          onMouseEnter={() => setHighlightedIdx(idx)}
+                          onClick={() => applyImportedCitizen(c, 'من WarEra')}
+                          className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-right transition-colors ${
+                            idx === highlightedIdx
+                              ? 'bg-[var(--accent-soft)]'
+                              : 'hover:bg-[var(--bg-elevated)]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <EntityAvatar src={c.avatarUrl} name={c.username} size="xs" />
+                            <div className="min-w-0">
+                              <bdi dir="ltr" className="block truncate text-xs font-bold text-[var(--text-primary)]">
+                                {c.username}
+                              </bdi>
+                              <span className="block truncate text-[10px] text-[var(--text-muted)]">
+                                {countryCodeToFlag(c.countryCode)} {c.countryName} · Lv.{c.level} · {getPlaystyleLabelAr(c.playstyle)}
+                              </span>
+                            </div>
+                          </div>
+                          <span className="shrink-0 font-mono-num text-[10px] font-semibold text-[var(--accent-primary)]">
+                            {formatCompactNumber(c.weeklyDamage)}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[10px] text-[var(--text-muted)] flex items-center justify-between">
+                  <span>اختر لاعباً أو اضغط Enter</span>
+                  {isSearchingName && <Loader2 className="h-3 w-3 animate-spin text-[var(--accent-primary)]" />}
+                </div>
+              </div>
+            )}
+          </div>
           <label className="space-y-1">
             <span className="text-[var(--text-muted)]">المستوى (Lv)</span>
             <input
@@ -217,6 +510,19 @@ export function OverviewSection({
             </div>
           </label>
         </div>
+
+        {importStatusMsg && (
+          <div
+            role="status"
+            className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
+              importStatusMsg.type === 'ok'
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+            }`}
+          >
+            {importStatusMsg.text}
+          </div>
+        )}
       </section>
 
       {/* Primary Command Summary: Iraq vs Alliance */}
