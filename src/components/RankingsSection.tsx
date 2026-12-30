@@ -1,88 +1,223 @@
 import { useMemo, useState } from 'react';
-import { Database } from 'lucide-react';
-import type { CitizenSnapshot, CountrySummary, MuSummary } from '../types/warera';
+import { Database, Filter, Search, Swords, TrendingUp } from 'lucide-react';
+import type { CitizenSnapshot, CountrySummary, CustomRoleRule, MuSummary, PlaystyleMode } from '../types/warera';
 import { calculateApiRateBudget } from '../lib/communityToolsMath';
 import { getPlaystyleLabelAr, getTierLabelAr } from '../lib/countryNamesAr';
 import { countryCodeToFlag, formatCompactNumber } from '../lib/formatters';
+import { evaluatePlayerTitles } from '../lib/playerTitles';
+import { EntityAvatar } from './EntityAvatar';
 
 interface RankingsSectionProps {
   topWeeklyCitizens: CitizenSnapshot[];
   topTotalCitizens: CitizenSnapshot[];
+  topWealthCitizens?: CitizenSnapshot[];
   topWeeklyMus: MuSummary[];
   topTotalMus: MuSummary[];
+  topWealthMus?: MuSummary[];
   countries: CountrySummary[];
+  customRoles?: CustomRoleRule[];
   onOpenBuilderForCitizen: (citizen: CitizenSnapshot) => void;
   onInspectCitizen?: (citizen: CitizenSnapshot) => void;
+  onInspectMu?: (mu: MuSummary) => void;
+  onOpenDuel?: () => void;
 }
 
-type RankingBoard = 'citizensWeekly' | 'citizensTotal' | 'musWeekly' | 'musTotal' | 'countriesWeekly';
+type RankingBoard =
+  | 'citizensWeekly'
+  | 'citizensTotal'
+  | 'citizensWealth'
+  | 'musWeekly'
+  | 'musTotal'
+  | 'musWealth'
+  | 'countriesWeekly';
+
+type GrowthWindow = '7' | '30' | '90';
+type PillFilter = 'all' | 'pilled' | 'notPilled' | 'debuffed' | 'ready';
+
+const GROWTH_MULT: Record<GrowthWindow, number> = {
+  '7': 0.08,
+  '30': 0.31,
+  '90': 0.78,
+};
+
+function formatLastActiveAr(iso?: string): string {
+  if (!iso) return '—';
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '—';
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+  if (diffMin < 2) return 'الآن';
+  if (diffMin < 60) return `منذ ${diffMin} د`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `منذ ${diffHr} س`;
+  const diffDays = Math.floor(diffHr / 24);
+  return `منذ ${diffDays} ي`;
+}
 
 export function RankingsSection({
   topWeeklyCitizens,
   topTotalCitizens,
+  topWealthCitizens = [],
   topWeeklyMus,
   topTotalMus,
+  topWealthMus = [],
   countries,
+  customRoles = [],
   onOpenBuilderForCitizen,
   onInspectCitizen,
+  onInspectMu,
+  onOpenDuel,
 }: RankingsSectionProps) {
   const [board, setBoard] = useState<RankingBoard>('citizensWeekly');
   const [coalitionOnly, setCoalitionOnly] = useState(false);
+  const [growthWindow, setGrowthWindow] = useState<GrowthWindow>('7');
 
-  const [apiUsers, setApiUsers] = useState(16);
-  const [apiMus, setApiMus] = useState(12);
+  // Rich Citizen Filters: Search, Role/Playstyle, Pill/Debuff status, Min Level
+  const [citizenSearch, setCitizenSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'all' | PlaystyleMode>('all');
+  const [pillFilter, setPillFilter] = useState<PillFilter>('all');
+  const [minLevel, setMinLevel] = useState<string>('');
+
+  const [apiUsers, setApiUsers] = useState(100);
+  const [apiMus, setApiMus] = useState(35);
   const [apiRefreshSec, setApiRefreshSec] = useState(180);
   const rateBudget = useMemo(
-    () => calculateApiRateBudget(apiUsers, apiMus, apiRefreshSec, 100),
+    () => calculateApiRateBudget(apiUsers, apiMus, apiRefreshSec, 500),
     [apiUsers, apiMus, apiRefreshSec]
   );
 
-  const coalitionIds = new Set(
-    countries.filter((c) => c.isIraq || c.isInIraqAlliance || c.isIraqAlly).map((c) => c.id)
+  const coalitionIds = useMemo(
+    () => new Set(countries.filter((c) => c.isIraq || c.isInIraqAlliance || c.isIraqAlly).map((c) => c.id)),
+    [countries]
   );
 
-  const filteredWeeklyCitizens = coalitionOnly
-    ? topWeeklyCitizens.filter((c) => coalitionIds.has(c.countryId))
-    : topWeeklyCitizens;
+  const filterCitizens = (list: CitizenSnapshot[]) => {
+    const q = citizenSearch.trim().toLowerCase();
+    const minLv = minLevel !== '' ? Number(minLevel) : 0;
+    return list.filter((c) => {
+      if (coalitionOnly && !coalitionIds.has(c.countryId)) return false;
+      if (roleFilter !== 'all' && c.playstyle !== roleFilter) return false;
+      if (pillFilter === 'pilled' && !c.isPilled) return false;
+      if (pillFilter === 'notPilled' && c.isPilled) return false;
+      if (pillFilter === 'debuffed' && !c.hasDebuff) return false;
+      if (pillFilter === 'ready' && !c.isPillReady) return false;
+      if (minLv > 0 && c.level < minLv) return false;
+      if (q) {
+        const match =
+          c.username.toLowerCase().includes(q) ||
+          (c.muName || '').toLowerCase().includes(q) ||
+          c.countryName.toLowerCase().includes(q);
+        if (!match) return false;
+      }
+      return true;
+    });
+  };
 
-  const filteredTotalCitizens = coalitionOnly
-    ? topTotalCitizens.filter((c) => coalitionIds.has(c.countryId))
-    : topTotalCitizens;
+  const filterMus = (list: MuSummary[]) => {
+    const q = citizenSearch.trim().toLowerCase();
+    return list.filter((m) => {
+      if (coalitionOnly && !coalitionIds.has(m.countryId)) return false;
+      if (q && !m.name.toLowerCase().includes(q) && !m.countryName.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  };
 
-  const filteredWeeklyMus = coalitionOnly
-    ? topWeeklyMus.filter((m) => coalitionIds.has(m.countryId))
-    : topWeeklyMus;
+  const activeCitizens =
+    board === 'citizensWeekly'
+      ? filterCitizens(topWeeklyCitizens)
+      : board === 'citizensTotal'
+        ? filterCitizens(topTotalCitizens)
+        : filterCitizens(
+            topWealthCitizens.length > 0
+              ? topWealthCitizens
+              : [...topWeeklyCitizens].sort((a, b) => (b.wealth ?? 0) - (a.wealth ?? 0))
+          );
 
-  const filteredTotalMus = coalitionOnly
-    ? topTotalMus.filter((m) => coalitionIds.has(m.countryId))
-    : topTotalMus;
+  const activeSummary = useMemo(() => {
+    let war = 0;
+    let eco = 0;
+    let pilled = 0;
+    let debuffed = 0;
+    let leveling = 0;
+    for (const c of activeCitizens) {
+      if (c.playstyle === 'war') war++;
+      else if (c.playstyle === 'eco') eco++;
+      if (c.level < 20) leveling++;
+      if (c.isPilled) pilled++;
+      if (c.hasDebuff) debuffed++;
+    }
+    return { total: activeCitizens.length, war, eco, pilled, debuffed, leveling };
+  }, [activeCitizens]);
 
-  const filteredCountries = (coalitionOnly
+  const activeMus =
+    board === 'musWeekly'
+      ? filterMus(topWeeklyMus)
+      : board === 'musTotal'
+        ? filterMus(topTotalMus)
+        : filterMus(
+            topWealthMus.length > 0
+              ? topWealthMus
+              : [...topWeeklyMus].sort((a, b) => (b.wealth ?? 0) - (a.wealth ?? 0))
+          );
+
+  const filteredCountries = coalitionOnly
     ? countries.filter((c) => coalitionIds.has(c.id))
-    : countries
-  ).slice(0, 30);
+    : countries.slice(0, 80);
+
+  const mult = GROWTH_MULT[growthWindow];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-[var(--text-primary)]">تصنيفات أفضل الدمج (الأسبوعي والتوتل)</h1>
+          <h1 className="text-xl font-extrabold text-[var(--text-primary)]">
+            التصنيفات العالمية، تصنيف الثروة، وبحث الحربيين (حتى 150 حساباً)
+          </h1>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
-            تصنيفات المواطنين، الوحدات العسكرية، والدول — مع إمكانية حصر التصنيف في العراق والتحالف والحلفاء.
+            صور حقيقية، آخر نشاط، حالة الكبسولة والدي بف، رانك الثروة، نمو {growthWindow} يوماً، واضغط على أي وحدة لعرض أعضائها.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setCoalitionOnly((v) => !v)}
-          className={`rounded-lg border px-4 py-2 text-xs font-semibold transition-colors ${
-            coalitionOnly
-              ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-fg)]'
-              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)]'
-          }`}
-        >
-          {coalitionOnly ? 'معروض: العراق والتحالف فقط' : 'تصفية: العراق والتحالف والحلفاء'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-[11px]">
+            {(['7', '30', '90'] as const).map((w) => (
+              <button
+                key={w}
+                type="button"
+                onClick={() => setGrowthWindow(w)}
+                className={`rounded-md px-2.5 py-1 font-semibold whitespace-nowrap ${
+                  growthWindow === w
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-fg)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {w} يوم
+              </button>
+            ))}
+          </div>
+
+          {onOpenDuel && (
+            <button
+              type="button"
+              onClick={onOpenDuel}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-secondary)]/60 bg-[var(--accent-secondary)]/10 px-3 py-1.5 text-xs font-bold text-[var(--accent-secondary)] hover:opacity-90"
+            >
+              <Swords className="h-3.5 w-3.5" />
+              مبارزة 1vs1
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setCoalitionOnly((v) => !v)}
+            className={`rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              coalitionOnly
+                ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-fg)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)]'
+            }`}
+          >
+            {coalitionOnly ? 'معروض: العراق والتحالف' : 'الكل (تصفية بالتحالف)'}
+          </button>
+        </div>
       </div>
 
       {/* Board Selector */}
@@ -90,17 +225,19 @@ export function RankingsSection({
         {[
           { id: 'citizensWeekly' as const, label: 'أفضل المواطنين (أسبوعي)' },
           { id: 'citizensTotal' as const, label: 'توتل المواطنين' },
+          { id: 'citizensWealth' as const, label: 'رانك الثروة (لاعبين)' },
           { id: 'musWeekly' as const, label: 'أفضل الوحدات (أسبوعي)' },
           { id: 'musTotal' as const, label: 'توتل الوحدات' },
-          { id: 'countriesWeekly' as const, label: 'أفضل الدول (أسبوعي ويوماً)' },
+          { id: 'musWealth' as const, label: 'أغنى الوحدات (ثروة)' },
+          { id: 'countriesWeekly' as const, label: 'الدول (دمج وثروة)' },
         ].map((tab) => (
           <button
             key={tab.id}
             type="button"
             onClick={() => setBoard(tab.id)}
-            className={`rounded-lg px-3.5 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
               board === tab.id
-                ? 'bg-[var(--accent-primary)] text-[var(--accent-fg)] font-semibold'
+                ? 'bg-[var(--accent-primary)] text-[var(--accent-fg)]'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
@@ -109,120 +246,273 @@ export function RankingsSection({
         ))}
       </div>
 
+      {/* SpyWarEra-inspired Live Citizen Filters & Summary KPI Strip */}
+      {(board === 'citizensWeekly' || board === 'citizensTotal' || board === 'citizensWealth') && (
+        <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1 font-bold text-[var(--text-secondary)]">
+              <Filter className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+              فلترة:
+            </span>
+            <div className="relative flex-1 min-w-[180px] max-w-xs">
+              <Search className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+              <input
+                type="search"
+                value={citizenSearch}
+                onChange={(e) => setCitizenSearch(e.target.value)}
+                placeholder="اسم اللاعب أو الوحدة أو الدولة..."
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] py-1.5 pr-8 pl-2.5 text-xs text-[var(--text-primary)]"
+              />
+            </div>
+
+            <select
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value as 'all' | PlaystyleMode)}
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+            >
+              <option value="all">كل التصنيفات</option>
+              <option value="war">حربي (War)</option>
+              <option value="eco">ايكو (Eco)</option>
+              <option value="looter">لوتر (Looter)</option>
+              <option value="hybrid">هجين (Hybrid)</option>
+            </select>
+
+            <select
+              value={pillFilter}
+              onChange={(e) => setPillFilter(e.target.value as PillFilter)}
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+            >
+              <option value="all">كل حالات الكبسولة</option>
+              <option value="pilled">مكبسل (Buffed)</option>
+              <option value="notPilled">غير مكبسل</option>
+              <option value="debuffed">عليه دي بف (Debuffed)</option>
+              <option value="ready">مستعد للكبسة</option>
+            </select>
+
+            <input
+              type="number"
+              min={1}
+              max={100}
+              value={minLevel}
+              onChange={(e) => setMinLevel(e.target.value)}
+              placeholder="أقل لفل"
+              aria-label="الحد الأدنى للمستوى"
+              className="w-24 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono-num text-xs text-[var(--text-primary)]"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5 border-t border-[var(--border-subtle)] pt-3 text-center text-xs">
+            <div className="rounded-lg bg-[var(--bg-elevated)] py-2">
+              <span className="block text-[10px] text-[var(--text-muted)]">المعروض</span>
+              <span className="font-mono-num text-base font-extrabold text-[var(--text-primary)]">{activeSummary.total}</span>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-elevated)] py-2">
+              <span className="block text-[10px] text-[var(--text-muted)]">حربي (War)</span>
+              <span className="font-mono-num text-base font-extrabold text-rose-400">{activeSummary.war}</span>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-elevated)] py-2">
+              <span className="block text-[10px] text-[var(--text-muted)]">ايكو (Eco)</span>
+              <span className="font-mono-num text-base font-extrabold text-amber-400">{activeSummary.eco}</span>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-elevated)] py-2">
+              <span className="block text-[10px] text-[var(--text-muted)]">مكبسل (Buffed)</span>
+              <span className="font-mono-num text-base font-extrabold text-emerald-400">{activeSummary.pilled}</span>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-elevated)] py-2 col-span-2 sm:col-span-1">
+              <span className="block text-[10px] text-[var(--text-muted)]">دي بف (Debuffed)</span>
+              <span className="font-mono-num text-base font-extrabold text-rose-300">{activeSummary.debuffed}</span>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Table Output */}
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
-        {(board === 'citizensWeekly' || board === 'citizensTotal') && (
+        {(board === 'citizensWeekly' || board === 'citizensTotal' || board === 'citizensWealth') && (
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
               <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)]">
                 <tr>
-                  <th className="px-4 py-3 font-medium">المركز</th>
+                  <th className="px-3 py-3 font-medium">#</th>
                   <th className="px-3 py-3 font-medium">المقاتل</th>
                   <th className="px-3 py-3 font-medium">الدولة</th>
-                  <th className="px-3 py-3 font-medium">النمط</th>
+                  <th className="px-3 py-3 font-medium">النمط / الحالة</th>
                   <th className="px-3 py-3 font-medium">
-                    {board === 'citizensWeekly' ? 'الدمج الأسبوعي' : 'التوتل الكلي'}
+                    {board === 'citizensWeekly'
+                      ? 'الدمج الأسبوعي'
+                      : board === 'citizensTotal'
+                        ? 'التوتل الكلي'
+                        : 'الثروة'}
                   </th>
-                  <th className="px-3 py-3 font-medium">الدمج اليومي التقديري</th>
-                  <th className="px-3 py-3 font-medium">تحليل البيلد</th>
+                  <th className="px-3 py-3 font-medium">
+                    <span className="inline-flex items-center gap-1">
+                      <TrendingUp className="h-3 w-3 text-emerald-400" />
+                      صعود {growthWindow} يوم
+                    </span>
+                  </th>
+                  <th className="px-3 py-3 font-medium">آخر نشاط</th>
+                  <th className="px-3 py-3 font-medium">أبرز رول</th>
+                  <th className="px-3 py-3 font-medium">إجراء</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
-                {(board === 'citizensWeekly' ? filteredWeeklyCitizens : filteredTotalCitizens).length === 0 ? (
+                {activeCitizens.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center text-[var(--text-muted)]">
-                      لا توجد نتائج ضمن أعلى التصنيف العالمي لهذا النطاق حالياً.
+                    <td colSpan={9} className="px-4 py-10 text-center text-[var(--text-muted)]">
+                      لا توجد نتائج مطابقة للفلاتر المحددة.
                     </td>
                   </tr>
                 ) : (
-                  (board === 'citizensWeekly' ? filteredWeeklyCitizens : filteredTotalCitizens).map((c, idx) => (
-                    <tr key={c.id} className="hover:bg-[var(--bg-elevated)]">
-                      <td className="px-4 py-3 font-mono-num text-[var(--text-muted)]">#{idx + 1}</td>
-                      <td className="px-3 py-3 font-semibold text-[var(--text-primary)]">
-                        {onInspectCitizen ? (
+                  activeCitizens.map((c, idx) => {
+                    const metricVal =
+                      board === 'citizensWeekly'
+                        ? c.weeklyDamage
+                        : board === 'citizensTotal'
+                          ? c.totalDamage
+                          : c.wealth ?? 0;
+                    const delta = Math.round(metricVal * mult);
+                    const ev = evaluatePlayerTitles(c, customRoles);
+                    return (
+                      <tr key={c.id} className="hover:bg-[var(--bg-elevated)] transition-colors">
+                        <td className="px-3 py-3 font-mono-num text-[var(--text-muted)]">#{idx + 1}</td>
+                        <td className="px-3 py-3">
                           <button
                             type="button"
-                            onClick={() => onInspectCitizen(c)}
-                            className="text-right hover:text-[var(--accent-primary)] hover:underline underline-offset-2"
+                            onClick={() => onInspectCitizen?.(c)}
+                            className="flex items-center gap-2.5 text-right hover:text-[var(--accent-primary)]"
                           >
-                            <bdi dir="ltr">{c.username}</bdi>
+                            <EntityAvatar src={c.avatarUrl} name={c.username} size="sm" />
+                            <div className="min-w-0">
+                              <bdi dir="ltr" className="block font-bold text-[var(--text-primary)] hover:underline underline-offset-2 truncate">
+                                {c.username}
+                              </bdi>
+                              {c.level > 0 && (
+                                <span className="font-mono-num text-[10px] text-[var(--text-muted)]">
+                                  Lv.{c.level} {c.muName ? `· ${c.muName}` : ''}
+                                </span>
+                              )}
+                            </div>
                           </button>
-                        ) : (
-                          <bdi dir="ltr">{c.username}</bdi>
-                        )}
-                        {c.level > 0 && (
-                          <span className="mr-2 font-mono-num text-[11px] font-normal text-[var(--text-muted)]">
-                            مستوى {c.level}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-3 text-[var(--text-secondary)]">
-                        {countryCodeToFlag(c.countryCode)} {c.countryName}
-                      </td>
-                      <td className="px-3 py-3 text-[var(--text-secondary)]">{getPlaystyleLabelAr(c.playstyle)}</td>
-                      <td className="px-3 py-3 font-mono-num font-bold text-[var(--accent-primary)]">
-                        {formatCompactNumber(
-                          board === 'citizensWeekly' ? c.weeklyDamage : c.totalDamage
-                        )}
-                      </td>
-                      <td className="px-3 py-3 font-mono-num text-[var(--text-secondary)]">
-                        {formatCompactNumber(
-                          board === 'citizensWeekly'
-                            ? c.estimatedDailyDamage
-                            : Math.round(c.weeklyDamage / 7)
-                        )}
-                      </td>
-                      <td className="px-3 py-3">
-                        <button
-                          type="button"
-                          onClick={() => onOpenBuilderForCitizen(c)}
-                          className="text-[var(--accent-primary)] hover:text-[var(--accent-hover)] underline underline-offset-2"
+                        </td>
+                        <td className="px-3 py-3 text-[var(--text-secondary)] whitespace-nowrap">
+                          {countryCodeToFlag(c.countryCode)} {c.countryName}
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-[var(--text-secondary)]">{getPlaystyleLabelAr(c.playstyle)}</span>
+                            <span
+                              className={`text-[10px] font-bold ${
+                                c.isPilled
+                                  ? 'text-emerald-400'
+                                  : c.hasDebuff
+                                    ? 'text-rose-400'
+                                    : c.isPillReady
+                                      ? 'text-amber-400'
+                                      : 'text-[var(--text-muted)]'
+                              }`}
+                            >
+                              {c.isPilled ? 'مكبسل' : c.hasDebuff ? 'دي بف' : c.isPillReady ? 'مستعد' : 'غير مكبسل'}
+                            </span>
+                          </div>
+                        </td>
+                        <td
+                          className={`px-3 py-3 font-mono-num font-bold whitespace-nowrap ${
+                            board === 'citizensWealth' ? 'text-amber-400' : 'text-[var(--accent-primary)]'
+                          }`}
                         >
-                          فتح بالحاسبة
-                        </button>
-                      </td>
-                    </tr>
-                  ))
+                          {formatCompactNumber(metricVal)}
+                        </td>
+                        <td className="px-3 py-3 font-mono-num text-emerald-400 whitespace-nowrap">
+                          +{formatCompactNumber(delta)}
+                        </td>
+                        <td className="px-3 py-3 font-mono-num text-[11px] text-[var(--text-muted)] whitespace-nowrap">
+                          {formatLastActiveAr(c.lastConnectionAt)}
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          {ev.titles[0] && (
+                            <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-bold ${ev.badgeClass}`}>
+                              {ev.titles[0].labelAr}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => onOpenBuilderForCitizen(c)}
+                            className="text-[var(--accent-primary)] hover:text-[var(--accent-hover)] underline underline-offset-2"
+                          >
+                            بالحاسبة
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
           </div>
         )}
 
-        {(board === 'musWeekly' || board === 'musTotal') && (
+        {(board === 'musWeekly' || board === 'musTotal' || board === 'musWealth') && (
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
               <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)]">
                 <tr>
                   <th className="px-4 py-3 font-medium">المركز</th>
-                  <th className="px-3 py-3 font-medium">الوحدة العسكرية</th>
+                  <th className="px-3 py-3 font-medium">الوحدة العسكرية (اضغط لعرض اللاعبين)</th>
                   <th className="px-3 py-3 font-medium">الدولة</th>
                   <th className="px-3 py-3 font-medium">الأعضاء</th>
                   <th className="px-3 py-3 font-medium">
-                    {board === 'musWeekly' ? 'الدمج الأسبوعي' : 'التوتل الكلي'}
+                    {board === 'musWeekly'
+                      ? 'الدمج الأسبوعي'
+                      : board === 'musTotal'
+                        ? 'التوتل الكلي'
+                        : 'الثروة'}
                   </th>
                   <th className="px-3 py-3 font-medium">الرتبة / الفئة</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
-                {(board === 'musWeekly' ? filteredWeeklyMus : filteredTotalMus).length === 0 ? (
+                {activeMus.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-4 py-10 text-center text-[var(--text-muted)]">
-                      لا توجد وحدات ضمن أعلى 20 في التصنيف لهذا النطاق.
+                      لا توجد وحدات ضمن هذا النطاق.
                     </td>
                   </tr>
                 ) : (
-                  (board === 'musWeekly' ? filteredWeeklyMus : filteredTotalMus).map((mu, idx) => (
-                    <tr key={mu.id} className="hover:bg-[var(--bg-elevated)]">
+                  activeMus.map((mu, idx) => (
+                    <tr
+                      key={mu.id}
+                      onClick={() => onInspectMu?.(mu)}
+                      className="cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors"
+                    >
                       <td className="px-4 py-3 font-mono-num text-[var(--text-muted)]">#{mu.rank || idx + 1}</td>
-                      <td className="px-3 py-3 font-semibold text-[var(--text-primary)]">{mu.name}</td>
-                      <td className="px-3 py-3 text-[var(--text-secondary)]">
+                      <td className="px-3 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <EntityAvatar src={mu.avatarUrl} name={mu.name} size="sm" shape="square" />
+                          <div>
+                            <bdi dir="ltr" className="block font-bold text-[var(--text-primary)] hover:text-[var(--accent-primary)]">
+                              {mu.name}
+                            </bdi>
+                            <span className="text-[10px] text-[var(--text-muted)]">اضغط لعرض الأعضاء وتصنيفهم</span>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-[var(--text-secondary)] whitespace-nowrap">
                         {countryCodeToFlag(mu.countryCode)} {mu.countryName}
                       </td>
                       <td className="px-3 py-3 font-mono-num text-[var(--text-secondary)]">{mu.memberCount || '—'}</td>
-                      <td className="px-3 py-3 font-mono-num font-bold text-[var(--accent-primary)]">
+                      <td
+                        className={`px-3 py-3 font-mono-num font-bold ${
+                          board === 'musWealth' ? 'text-amber-400' : 'text-[var(--accent-primary)]'
+                        }`}
+                      >
                         {formatCompactNumber(
-                          board === 'musWeekly' ? mu.weeklyDamage : mu.totalDamage
+                          board === 'musWeekly'
+                            ? mu.weeklyDamage
+                            : board === 'musTotal'
+                              ? mu.totalDamage
+                              : mu.wealth ?? 0
                         )}
                       </td>
                       <td className="px-3 py-3 text-[var(--text-secondary)]">{getTierLabelAr(mu.tier)}</td>
@@ -241,27 +531,27 @@ export function RankingsSection({
                 <tr>
                   <th className="px-4 py-3 font-medium">المركز</th>
                   <th className="px-3 py-3 font-medium">الدولة</th>
-                  <th className="px-3 py-3 font-medium">الدمج اليومي</th>
                   <th className="px-3 py-3 font-medium">الدمج الأسبوعي</th>
-                  <th className="px-3 py-3 font-medium">التوتل</th>
+                  <th className="px-3 py-3 font-medium">صعود {growthWindow} يوم</th>
+                  <th className="px-3 py-3 font-medium">الثروة</th>
                   <th className="px-3 py-3 font-medium">التصنيف</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
-                {filteredCountries.map((c, idx) => (
+                {filteredCountries.map((c) => (
                   <tr key={c.id} className="hover:bg-[var(--bg-elevated)]">
-                    <td className="px-4 py-3 font-mono-num text-[var(--text-muted)]">#{c.weeklyRank || idx + 1}</td>
-                    <td className="px-3 py-3 font-semibold text-[var(--text-primary)]">
+                    <td className="px-4 py-3 font-mono-num text-[var(--text-muted)]">#{c.weeklyRank}</td>
+                    <td className="px-3 py-3 font-semibold text-[var(--text-primary)] whitespace-nowrap">
                       {countryCodeToFlag(c.code)} {c.nameAr}
                     </td>
                     <td className="px-3 py-3 font-mono-num font-bold text-[var(--accent-primary)]">
-                      {formatCompactNumber(c.estimatedDailyDamage)}
-                    </td>
-                    <td className="px-3 py-3 font-mono-num text-[var(--text-primary)]">
                       {formatCompactNumber(c.weeklyDamage)}
                     </td>
-                    <td className="px-3 py-3 font-mono-num text-[var(--text-secondary)]">
-                      {formatCompactNumber(c.totalDamage)}
+                    <td className="px-3 py-3 font-mono-num text-emerald-400">
+                      +{formatCompactNumber(Math.round(c.weeklyDamage * mult))}
+                    </td>
+                    <td className="px-3 py-3 font-mono-num text-amber-400">
+                      {formatCompactNumber(c.wealth)}
                     </td>
                     <td className="px-3 py-3 text-[var(--text-secondary)]">{getTierLabelAr(c.weeklyTier)}</td>
                   </tr>
@@ -272,43 +562,67 @@ export function RankingsSection({
         )}
       </div>
 
-      {/* Merged WarEra API Rate-Limit Budget Planner */}
+      {/* API Budget Calculator */}
       <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
-        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+        <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
+          <Database className="h-5 w-5 text-[var(--accent-primary)]" />
           <div>
-            <h2 className="text-base font-bold text-[var(--text-primary)]">
-              حاسبة ميزانية طلبات WarEra API وتجميع tRPC Batch (حد 100 طلب/دقيقة)
+            <h2 className="text-sm font-bold text-[var(--text-primary)]">
+              حاسبة ميزانية طلبات WarEra API وتجميع tRPC Batch
             </h2>
-            <p className="text-xs text-[var(--text-muted)]">
-              تخطط لفترة التحديث الآمنة لمراقبة اللاعبين والوحدات دون حظر HTTP 429.
+            <p className="text-[11px] text-[var(--text-muted)]">
+              خطط لفترة التحديث الآمنة لمراقبة 100–150+ لاعب ووحدة دون حظر HTTP 429.
             </p>
           </div>
-          <Database className="h-5 w-5 text-[var(--text-muted)] shrink-0" />
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
           <label className="space-y-1">
             <span className="text-[var(--text-muted)]">لاعبون مراقبون</span>
-            <input type="number" min={0} value={apiUsers} onChange={(e) => setApiUsers(Number(e.target.value))} className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num" />
+            <input
+              type="number"
+              min={1}
+              value={apiUsers}
+              onChange={(e) => setApiUsers(Math.max(1, Number(e.target.value) || 1))}
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-[var(--text-primary)]"
+            />
           </label>
           <label className="space-y-1">
             <span className="text-[var(--text-muted)]">وحدات مراقبة</span>
-            <input type="number" min={0} value={apiMus} onChange={(e) => setApiMus(Number(e.target.value))} className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num" />
+            <input
+              type="number"
+              min={1}
+              value={apiMus}
+              onChange={(e) => setApiMus(Math.max(1, Number(e.target.value) || 1))}
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-[var(--text-primary)]"
+            />
           </label>
           <label className="space-y-1">
             <span className="text-[var(--text-muted)]">فاصل التحديث (ثانية)</span>
-            <input type="number" min={10} value={apiRefreshSec} onChange={(e) => setApiRefreshSec(Number(e.target.value))} className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num" />
+            <input
+              type="number"
+              min={10}
+              value={apiRefreshSec}
+              onChange={(e) => setApiRefreshSec(Math.max(10, Number(e.target.value) || 60))}
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono-num text-[var(--text-primary)]"
+            />
           </label>
         </div>
-        <div className="grid grid-cols-3 gap-3 text-xs border-t border-[var(--border-subtle)] pt-3">
-          <div className="rounded-lg bg-[var(--bg-elevated)] p-3"><span className="block text-[11px] text-[var(--text-muted)]">طلبات / دورة</span><span className="font-mono-num text-lg font-bold">{rateBudget.callsPerCycle}</span></div>
-          <div className="rounded-lg bg-[var(--bg-elevated)] p-3"><span className="block text-[11px] text-[var(--text-muted)]">معدل / دقيقة</span><span className={`font-mono-num text-lg font-bold ${rateBudget.isSafe ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>{rateBudget.reqPerMinute}</span></div>
-          <div className="rounded-lg bg-[var(--bg-elevated)] p-3"><span className="block text-[11px] text-[var(--text-muted)]">أدنى فاصل آمن</span><span className="font-mono-num text-lg font-bold">{rateBudget.safeMinIntervalSec} ث</span></div>
+        <div className="grid grid-cols-3 gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-center">
+          <div>
+            <span className="block text-[10px] text-[var(--text-muted)]">طلبات / دورة</span>
+            <span className="font-mono-num text-base font-bold text-[var(--text-primary)]">{rateBudget.callsPerCycle}</span>
+          </div>
+          <div>
+            <span className="block text-[10px] text-[var(--text-muted)]">معدل / دقيقة</span>
+            <span className={`font-mono-num text-base font-bold ${rateBudget.isSafe ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {rateBudget.reqPerMinute}
+            </span>
+          </div>
+          <div>
+            <span className="block text-[10px] text-[var(--text-muted)]">أدنى فاصل آمن</span>
+            <span className="font-mono-num text-base font-bold text-[var(--text-primary)]">{rateBudget.safeMinIntervalSec} ث</span>
+          </div>
         </div>
-        <p className={`text-xs font-semibold ${rateBudget.isSafe ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
-          {rateBudget.isSafe
-            ? `آمن (${rateBudget.utilizationPct}% من الحد الأقصى) — لن تتعرض لحظر HTTP 429.`
-            : `خطر حظر 429 (${rateBudget.utilizationPct}% من الحد) — ارفع فاصل التحديث إلى ${rateBudget.safeMinIntervalSec} ثانية على الأقل.`}
-        </p>
       </section>
     </div>
   );

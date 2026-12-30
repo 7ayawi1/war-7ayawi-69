@@ -106,6 +106,10 @@ test('coalition war bill, potential damage, company eco, market spread, craft EV
 
   const luck = calculateCaseLuckAndEv(100, 15, 10, 50, 5, 9);
   assert.ok(luck.luckPercentile > 80);
+  assert.equal(luck.totalCost, 900);
+  assert.ok(luck.winProbabilityPct > 0 && luck.winProbabilityPct < 100);
+  assert.equal(Number((luck.winProbabilityPct + luck.lossProbabilityPct).toFixed(1)), 100);
+  assert.ok(luck.rangeMax10Pct > luck.rangeMin10Pct);
 
   const craft = calculateCraftVsBuy(80, 10, 120, 5);
   assert.ok(craft.craftProfit > 0);

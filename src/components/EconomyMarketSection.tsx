@@ -96,9 +96,11 @@ export function EconomyMarketSection({ overview }: EconomyMarketSectionProps) {
     setSelectedItemCode(item.itemCode);
     setHighestBuy(item.highestBuy);
     setLowestSell(item.lowestSell);
-    setItemMarketPrice(item.livePrice);
     if (item.category === 'case') {
+      // الصناديق لا تُصنع داخل اللعبة — تُربط بحاسبة فتح الصناديق فقط
       setCasePrice(item.livePrice);
+    } else {
+      setItemMarketPrice(item.livePrice);
     }
     if (['iron', 'steel', 'oil', 'wood', 'grain', 'fish'].includes(item.itemCode)) {
       setResourceCode(item.itemCode as typeof resourceCode);
@@ -334,10 +336,13 @@ export function EconomyMarketSection({ overview }: EconomyMarketSectionProps) {
 
         <section className={cardCls}>
           <div className="flex items-center gap-3 border-b border-[var(--border-subtle)] pb-3">
-            <GameItemIcon code="case1" tier={2} alt="التصنيع" size="md" />
+            <GameItemIcon code="heavyAmmo" tier={3} alt="تصنيع الذخيرة والمعدات" size="md" />
             <div>
-              <h2 className="text-base font-bold text-[var(--text-primary)]">جدوى التصنيع مقابل الشراء الجاهز (بالسعر الحي)</h2>
-              <p className="text-xs text-[var(--text-muted)]">مقارنة كلفة الخام + الأجر بسعر البيع الصافي بعد ضريبة {mktTax}%.</p>
+              <h2 className="text-base font-bold text-[var(--text-primary)]">جدوى تصنيع الذخيرة والسلع مقابل الشراء</h2>
+              <p className="text-xs text-[var(--text-muted)]">
+                مقارنة كلفة الخام + الأجر بسعر البيع الصافي بعد ضريبة {mktTax}%.{' '}
+                <strong className="text-amber-400">(تنبيه: الصناديق لا تُصنع)</strong>
+              </p>
             </div>
           </div>
 
@@ -438,8 +443,38 @@ export function EconomyMarketSection({ overview }: EconomyMarketSectionProps) {
             <div className="rounded-lg bg-[var(--bg-elevated)] p-3"><span className="block text-[11px] text-[var(--text-muted)]">مئين حظك</span><span className="font-mono-num text-lg font-bold text-amber-700 dark:text-amber-400">{luckEv.luckPercentile}%</span></div>
             <div className="rounded-lg bg-[var(--bg-elevated)] p-3"><span className="block text-[11px] text-[var(--text-muted)]">المتوقع رسمياً</span><span className="font-mono-num text-lg font-bold">{luckEv.expectedRare}</span></div>
             <div className="rounded-lg bg-[var(--bg-elevated)] p-3"><span className="block text-[11px] text-[var(--text-muted)]">EV / صندوق</span><span className="font-mono-num text-lg font-bold">{luckEv.expectedValuePerCase}</span></div>
-            <div className="rounded-lg bg-[var(--bg-elevated)] p-3"><span className="block text-[11px] text-[var(--text-muted)]">صافي EV</span><span className={`font-mono-num text-lg font-bold ${luckEv.isPositiveEv ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>{luckEv.netEvPerCase >= 0 ? '+' : ''}{luckEv.netEvPerCase}</span></div>
+            <div className="rounded-lg bg-[var(--bg-elevated)] p-3"><span className="block text-[11px] text-[var(--text-muted)]">صافي EV / صندوق</span><span className={`font-mono-num text-lg font-bold ${luckEv.isPositiveEv ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>{luckEv.netEvPerCase >= 0 ? '+' : ''}{luckEv.netEvPerCase}</span></div>
           </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 border-t border-[var(--border-subtle)] pt-3 text-xs">
+            <div className="rounded-lg bg-[var(--bg-elevated)] p-3">
+              <span className="block text-[11px] text-[var(--text-muted)]">كلفة فتح {casesOpened} صندوق</span>
+              <span className="font-mono-num text-base font-bold text-[var(--text-primary)]">{formatCompactNumber(luckEv.totalCost)}</span>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-elevated)] p-3">
+              <span className="block text-[11px] text-[var(--text-muted)]">الربح/الخسارة التقريبي</span>
+              <span className={`font-mono-num text-base font-bold ${luckEv.expectedNetProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {luckEv.expectedNetProfit >= 0 ? '+' : ''}{formatCompactNumber(luckEv.expectedNetProfit)}
+              </span>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-elevated)] p-3">
+              <span className="block text-[11px] text-[var(--text-muted)]">احتمال الربح / الخسارة</span>
+              <span className="font-mono-num text-sm font-bold text-emerald-400">{luckEv.winProbabilityPct}%</span>
+              <span className="mx-1 text-[var(--text-muted)]">/</span>
+              <span className="font-mono-num text-sm font-bold text-rose-400">{luckEv.lossProbabilityPct}%</span>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-elevated)] p-3">
+              <span className="block text-[11px] text-[var(--text-muted)]">التعادل عند (نادرة)</span>
+              <span className="font-mono-num text-base font-bold text-amber-400">{luckEv.breakEvenRareDrops} جائزة</span>
+            </div>
+          </div>
+          <p className="rounded-lg bg-[var(--bg-elevated)] px-3 py-2 text-[11px] text-[var(--text-secondary)]">
+            نطاق الربح/الخسارة المتوقع لفتح <strong className="font-mono-num">{casesOpened}</strong> صندوق (بهامش ±10%):{' '}
+            <strong className="font-mono-num text-[var(--accent-primary)]">
+              {luckEv.rangeMin10Pct >= 0 ? '+' : ''}{luckEv.rangeMin10Pct} إلى {luckEv.rangeMax10Pct >= 0 ? '+' : ''}{luckEv.rangeMax10Pct} عملة
+            </strong>
+            . ملاحظة: الصناديق غير قابلة للتصنيع داخل اللعبة.
+          </p>
         </section>
       </div>
     </div>

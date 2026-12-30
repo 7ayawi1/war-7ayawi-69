@@ -130,6 +130,7 @@ export interface CitizenSnapshot {
   weeklyDamage: number;
   totalDamage: number;
   estimatedDailyDamage: number;
+  wealth?: number;
   playstyle: PlaystyleMode;
   isPilled: boolean;
   hasDebuff: boolean;
@@ -143,6 +144,16 @@ export interface CitizenSnapshot {
   energyCurrent: number;
   energyMax: number;
   avatarUrl?: string;
+  lastConnectionAt?: string;
+  lastWorkAt?: string;
+  militaryRank?: number;
+  weeklyRank?: number;
+  totalDamageRank?: number;
+  wealthRank?: number;
+  bountyTotal?: number;
+  bountyRank?: number;
+  mercenaryEarnings?: number;
+  casesOpened?: number;
   skills: Partial<Record<SkillKey, number>>;
   source: 'live' | 'demo';
 }
@@ -159,6 +170,7 @@ export interface MuSummary {
   totalDamage: number;
   estimatedDailyDamage: number;
   monthlyDamage: number;
+  wealth?: number;
   rank?: number;
   tier?: string;
   avatarUrl?: string;
@@ -341,6 +353,10 @@ export interface GovernmentLeader {
   username: string;
   roleAr: string;
   customTitle?: string;
+  avatarUrl?: string;
+  level?: number;
+  weeklyDamage?: number;
+  wealth?: number;
 }
 
 export interface GovernmentSnapshot {
@@ -392,8 +408,10 @@ export interface OverviewPayload {
   activeFronts: BattleFront[];
   topWeeklyCitizens: CitizenSnapshot[];
   topTotalCitizens: CitizenSnapshot[];
+  topWealthCitizens?: CitizenSnapshot[];
   topWeeklyMus: MuSummary[];
   topTotalMus: MuSummary[];
+  topWealthMus?: MuSummary[];
   iraqCitizensSample: CitizenSnapshot[];
   iraqPillStats: PillReadinessStats;
   iraqRoleBreakdown: RoleBreakdown;
@@ -547,6 +565,7 @@ export interface PoliticalPartyInfo {
   description: string;
   membersCount: number;
   seatsCount: number;
+  avatarUrl?: string;
 }
 
 export interface PoliticsTimelineEntry {
@@ -581,3 +600,65 @@ export interface UnifiedPlayerProfile {
   workersCount: number;
   skills: Partial<Record<SkillKey, number>>;
 }
+
+export interface CustomRoleRule {
+  id: string;
+  labelAr: string;
+  descriptionAr: string;
+  category: 'damage' | 'wealth' | 'level' | 'special' | 'coalition';
+  colorHex: string;
+  targetUsername?: string;
+  minLevel?: number;
+  maxWeeklyDamage?: number;
+  minWealth?: number;
+  active: boolean;
+  source?: 'firestore' | 'server';
+}
+
+export interface GrowthSnapshotPoint {
+  entityType: 'country' | 'player' | 'alliance';
+  entityId: string;
+  entityName: string;
+  weeklyDamage: number;
+  totalDamage: number;
+  wealth: number;
+  recordedAt: string;
+}
+
+export interface ProxyCountryResource {
+  key: 'oil' | 'petroleum' | 'paper' | 'wood';
+  labelAr: string;
+  regionsCount: number;
+  marketPrice: number;
+}
+
+export interface ProxyCountrySnapshot {
+  country: CountrySummary;
+  relationshipLabelAr: string;
+  allianceName: string;
+  government?: GovernmentSnapshot;
+  units: MuSummary[];
+  keyCitizens: CitizenSnapshot[];
+  resources: ProxyCountryResource[];
+  strategicDeposits?: Array<{ key: string; labelAr: string; count: number }>;
+  controlledRegionsCount?: number;
+  totalCompanies?: number;
+  oilTotalRegions: number;
+  paperTotalRegions: number;
+  growthEstimates: {
+    d7DamageDelta: number;
+    d30DamageDelta: number;
+    d90DamageDelta: number;
+    d7WealthDelta: number;
+    d30WealthDelta: number;
+    d90WealthDelta: number;
+    isEstimated: boolean;
+  };
+}
+
+export interface ProxyCountriesPayload {
+  sourceMode: DataSourceMode;
+  fetchedAt: string;
+  countries: ProxyCountrySnapshot[];
+}
+

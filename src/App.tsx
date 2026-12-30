@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { WorkspaceShell, type AppTheme, type NavTab } from './components/WorkspaceShell';
 import { OverviewSection } from './components/OverviewSection';
 import { CountriesSection } from './components/CountriesSection';
@@ -13,7 +14,18 @@ import { MuLeaguesSection } from './components/MuLeaguesSection';
 import { AiAdvisorPanel } from './components/AiAdvisorPanel';
 import { PlayerCardModal } from './components/PlayerCardModal';
 import { ApiKeySettingsModal } from './components/ApiKeySettingsModal';
-import type { AiAdvisorMode, CitizenSnapshot, OverviewPayload, UnifiedPlayerProfile } from './types/warera';
+import { RoleManagerModal } from './components/RoleManagerModal';
+import { MuRosterModal } from './components/MuRosterModal';
+import { ProxyCountriesSection } from './components/ProxyCountriesSection';
+import { Duel1v1Section } from './components/Duel1v1Section';
+import type {
+  AiAdvisorMode,
+  CitizenSnapshot,
+  CustomRoleRule,
+  MuSummary,
+  OverviewPayload,
+  UnifiedPlayerProfile,
+} from './types/warera';
 import { formatTimeArabic } from './lib/formatters';
 import { getWarEraRequestHeaders, loadUserWarEraApiKey } from './lib/wareraApiKey';
 import {
@@ -21,19 +33,26 @@ import {
   loadUnifiedProfile,
   saveUnifiedProfile,
 } from './lib/playerProfile';
+import { auth, testFirestoreConnection } from './lib/firebase';
+import {
+  fetchCustomRolesFromFirestore,
+  fetchGlobalSearchMetrics,
+  recordPlayerSearchInFirestore,
+  saveHistorySnapshotToFirestore,
+} from './lib/firestoreStore';
 
-const THEME_STORAGE_KEY = 'war7ayawi_theme';
+const THEME_STORAGE_KEY = 'war7ayawi_theme_v2';
 
 function getInitialTheme(): AppTheme {
   try {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'obsidian' || saved === 'emerald' || saved === 'light') {
+    if (saved === 'steel' || saved === 'royal' || saved === 'daylight') {
       return saved;
     }
   } catch {
     // ignore storage errors
   }
-  return 'obsidian';
+  return 'steel';
 }
 
 export default function App() {
@@ -50,15 +69,64 @@ export default function App() {
   const [advisorMode, setAdvisorMode] = useState<AiAdvisorMode>('muLeague');
   const [advisorQuestion, setAdvisorQuestion] = useState<string>('');
   const [inspectedCitizen, setInspectedCitizen] = useState<CitizenSnapshot | null>(null);
+  const [inspectedMu, setInspectedMu] = useState<{ id: string; preview?: MuSummary } | null>(null);
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
+  const [roleManagerOpen, setRoleManagerOpen] = useState(false);
+  const [isQuickSearching, setIsQuickSearching] = useState(false);
+  const [quickSearchError, setQuickSearchError] = useState<string | null>(null);
   const [hasUserApiKey, setHasUserApiKey] = useState(() =>
     typeof window !== 'undefined' ? Boolean(loadUserWarEraApiKey()) : false
   );
+  const [autoRefresh, setAutoRefresh] = useState(true);
+
+  // Firebase Auth, Firestore metrics, Custom Roles & in-memory Admin Permission Token
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [customRoles, setCustomRoles] = useState<CustomRoleRule[]>([]);
+  const [totalSavedSearches, setTotalSavedSearches] = useState(0);
+  const [uniqueSearchedPlayers, setUniqueSearchedPlayers] = useState(0);
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    void testFirestoreConnection();
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setFirebaseUser(u);
+    });
+    return unsub;
+  }, []);
+
+  const refreshRolesAndMetrics = useCallback(async () => {
+    const [fsRoles, srvRolesRes, fsMetrics, srvMetricsRes] = await Promise.all([
+      fetchCustomRolesFromFirestore(),
+      fetch('/api/roles').then((r) => (r.ok ? r.json() : { roles: [] })).catch(() => ({ roles: [] })),
+      fetchGlobalSearchMetrics(),
+      fetch('/api/warera/search-stats').then((r) => (r.ok ? r.json() : { totalSearches: 0, uniquePlayers: 0 })).catch(() => ({ totalSearches: 0, uniquePlayers: 0 })),
+    ]);
+
+    const srvRoles = Array.isArray(srvRolesRes?.roles) ? (srvRolesRes.roles as CustomRoleRule[]) : [];
+    const seen = new Set<string>();
+    const merged: CustomRoleRule[] = [];
+    for (const r of [...fsRoles, ...srvRoles]) {
+      if (!seen.has(r.id)) {
+        seen.add(r.id);
+        merged.push(r);
+      }
+    }
+    setCustomRoles(merged);
+
+    const total = Math.max(fsMetrics?.totalSearches ?? 0, Number(srvMetricsRes?.totalSearches ?? 0));
+    const uniq = Math.max(fsMetrics?.uniquePlayersCount ?? 0, Number(srvMetricsRes?.uniquePlayers ?? 0));
+    setTotalSavedSearches(total);
+    setUniqueSearchedPlayers(uniq);
+  }, []);
+
+  useEffect(() => {
+    void refreshRolesAndMetrics();
+  }, [refreshRolesAndMetrics, firebaseUser]);
 
   useEffect(() => {
     const root = document.documentElement;
     root.setAttribute('data-theme', theme);
-    if (theme === 'light') {
+    if (theme === 'daylight') {
       root.classList.remove('dark');
     } else {
       root.classList.add('dark');
@@ -82,6 +150,17 @@ export default function App() {
       const payload = (await res.json()) as OverviewPayload;
       setOverview(payload);
       setSelectedCountryId((prev) => prev ?? payload.iraq.id);
+      if (auth.currentUser?.emailVerified) {
+        void saveHistorySnapshotToFirestore({
+          entityType: 'country',
+          entityId: payload.iraq.id,
+          entityName: payload.iraq.nameAr,
+          weeklyDamage: payload.iraq.weeklyDamage,
+          totalDamage: payload.iraq.totalDamage,
+          wealth: payload.iraq.wealth,
+          recordedAt: payload.fetchedAt,
+        });
+      }
     } catch {
       setError('تعذر تحميل بيانات لوحة War 7ayawi. يرجى المحاولة مرة أخرى.');
     } finally {
@@ -93,6 +172,57 @@ export default function App() {
   useEffect(() => {
     void loadOverview(false);
   }, [loadOverview]);
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const timer = window.setInterval(() => {
+      void loadOverview(true);
+    }, 180_000);
+    return () => window.clearInterval(timer);
+  }, [autoRefresh, loadOverview]);
+
+  const handleRecordAndInspectCitizen = useCallback((citizen: CitizenSnapshot) => {
+    setInspectedCitizen(citizen);
+    // Persist search count in backend + Firestore (when signed in)
+    fetch('/api/warera/record-search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId: citizen.id }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((stats) => {
+        if (stats) {
+          setTotalSavedSearches((prev) => Math.max(prev, Number(stats.totalSearches ?? 0)));
+          setUniqueSearchedPlayers((prev) => Math.max(prev, Number(stats.uniquePlayers ?? 0)));
+        }
+      })
+      .catch(() => {});
+
+    if (auth.currentUser?.emailVerified) {
+      recordPlayerSearchInFirestore(citizen)
+        .then(() => refreshRolesAndMetrics())
+        .catch(() => {});
+    }
+  }, [refreshRolesAndMetrics]);
+
+  const handleQuickSearchPlayer = async (query: string) => {
+    setQuickSearchError(null);
+    setIsQuickSearching(true);
+    try {
+      const res = await fetch(`/api/warera/lookup-user?q=${encodeURIComponent(query)}`, {
+        headers: getWarEraRequestHeaders(),
+      });
+      if (!res.ok) throw new Error('لم يتم العثور على هذا اللاعب.');
+      const data = (await res.json()) as { citizen?: CitizenSnapshot };
+      if (!data.citizen) throw new Error('لم يتم العثور على هذا اللاعب.');
+      handleRecordAndInspectCitizen(data.citizen);
+    } catch (e) {
+      setQuickSearchError((e as Error).message || 'تعذر العثور على اللاعب.');
+      window.setTimeout(() => setQuickSearchError(null), 4000);
+    } finally {
+      setIsQuickSearching(false);
+    }
+  };
 
   function handleUpdateProfile(next: UnifiedPlayerProfile) {
     setUnifiedProfile(next);
@@ -117,8 +247,10 @@ export default function App() {
   }
 
   function handleInspectMuMembers(muId: string) {
-    setSelectedMuIdForFronts(muId);
-    setActiveTab('fronts');
+    const preview =
+      overview?.topWeeklyMus.find((m) => m.id === muId) ??
+      overview?.topTotalMus.find((m) => m.id === muId);
+    setInspectedMu({ id: muId, preview });
   }
 
   const sourceBadgeLabel =
@@ -144,21 +276,42 @@ export default function App() {
       onRefresh={() => void loadOverview(true)}
       isRefreshing={refreshing}
       onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
+      onOpenRoleManagerModal={() => setRoleManagerOpen(true)}
       isApiBoosted={Boolean(overview?.hasServerApiKey || hasUserApiKey)}
+      totalSavedSearches={totalSavedSearches}
+      onQuickSearchPlayer={(q) => void handleQuickSearchPlayer(q)}
+      isQuickSearching={isQuickSearching}
     >
+      {quickSearchError && (
+        <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs font-semibold text-rose-400">
+          {quickSearchError}
+        </div>
+      )}
+
       {/* Data Transparency Strip */}
       {overview && (
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3 text-xs">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[var(--text-muted)]">حالة المصدر:</span>
             <span className={`font-semibold ${sourceBadgeColor}`}>{sourceBadgeLabel}</span>
-            <span className="text-[var(--text-muted)]" aria-hidden="true">
-              ·
-            </span>
+            <span className="text-[var(--text-muted)]" aria-hidden="true">·</span>
             <span className="text-[var(--text-muted)]">{overview.sourceNoteAr}</span>
           </div>
-          <div className="font-mono-num text-[var(--text-muted)] whitespace-nowrap">
-            آخر تحديث: {formatTimeArabic(overview.fetchedAt)}
+          <div className="flex flex-wrap items-center gap-3 font-mono-num text-[var(--text-muted)] whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() => setAutoRefresh((v) => !v)}
+              className={`rounded-md border px-2 py-0.5 text-[11px] font-sans font-semibold transition-colors ${
+                autoRefresh
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)]'
+              }`}
+              title="تحديث تلقائي كل 3 دقائق"
+            >
+              {autoRefresh ? '● تحديث تلقائي (3د)' : '○ تحديث تلقائي متوقف'}
+            </button>
+            <span>بحث محفوظ: {totalSavedSearches}</span>
+            <span>آخر تحديث: {formatTimeArabic(overview.fetchedAt)}</span>
           </div>
         </div>
       )}
@@ -191,8 +344,15 @@ export default function App() {
               onUpdateProfile={handleUpdateProfile}
               onInspectCountry={handleInspectCountry}
               onOpenBuilderForCitizen={handleOpenBuilderForCitizen}
-              onInspectCitizen={setInspectedCitizen}
+              onInspectCitizen={handleRecordAndInspectCitizen}
               onNavigateTab={setActiveTab}
+            />
+          )}
+
+          {activeTab === 'proxies' && (
+            <ProxyCountriesSection
+              onInspectCitizen={handleRecordAndInspectCitizen}
+              onInspectMu={(mu) => setInspectedMu({ id: mu.id, preview: mu })}
             />
           )}
 
@@ -218,7 +378,7 @@ export default function App() {
               initialMuId={selectedMuIdForFronts}
               onClearInitialMuId={() => setSelectedMuIdForFronts(null)}
               onOpenBuilderForCitizen={handleOpenBuilderForCitizen}
-              onInspectCitizen={setInspectedCitizen}
+              onInspectCitizen={handleRecordAndInspectCitizen}
               onOpenAiAdvisor={handleOpenAiAdvisor}
             />
           )}
@@ -234,17 +394,35 @@ export default function App() {
             <RankingsSection
               topWeeklyCitizens={overview.topWeeklyCitizens}
               topTotalCitizens={overview.topTotalCitizens}
+              topWealthCitizens={overview.topWealthCitizens}
               topWeeklyMus={overview.topWeeklyMus}
               topTotalMus={overview.topTotalMus}
+              topWealthMus={overview.topWealthMus}
               countries={overview.countries}
+              customRoles={customRoles}
               onOpenBuilderForCitizen={handleOpenBuilderForCitizen}
-              onInspectCitizen={setInspectedCitizen}
+              onInspectCitizen={handleRecordAndInspectCitizen}
+              onInspectMu={(mu) => setInspectedMu({ id: mu.id, preview: mu })}
+              onOpenDuel={() => setActiveTab('duel')}
+            />
+          )}
+
+          {activeTab === 'duel' && (
+            <Duel1v1Section
+              seedCitizens={overview.topWeeklyCitizens}
+              customRoles={customRoles}
+              onInspectCitizen={handleRecordAndInspectCitizen}
             />
           )}
 
           {activeTab === 'economy' && <EconomyMarketSection overview={overview} />}
 
-          {activeTab === 'politics' && <PoliticsPressSection overview={overview} />}
+          {activeTab === 'politics' && (
+            <PoliticsPressSection
+              overview={overview}
+              onInspectCitizen={handleRecordAndInspectCitizen}
+            />
+          )}
 
           {activeTab === 'combatSim' && (
             <CombatSimulatorSection
@@ -267,7 +445,7 @@ export default function App() {
               initialMode={advisorMode}
               initialQuestion={advisorQuestion}
               unifiedProfile={unifiedProfile}
-              onInspectCitizen={setInspectedCitizen}
+              onInspectCitizen={handleRecordAndInspectCitizen}
             />
           )}
 
@@ -277,10 +455,34 @@ export default function App() {
 
       <PlayerCardModal
         citizen={inspectedCitizen}
+        customRoles={customRoles}
         onClose={() => setInspectedCitizen(null)}
         onOpenBuilderForCitizen={handleOpenBuilderForCitizen}
         onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
         hasServerApiKey={overview?.hasServerApiKey}
+      />
+
+      <MuRosterModal
+        muId={inspectedMu?.id ?? null}
+        muPreview={inspectedMu?.preview ?? null}
+        customRoles={customRoles}
+        onClose={() => setInspectedMu(null)}
+        onInspectCitizen={(c) => {
+          setInspectedMu(null);
+          handleRecordAndInspectCitizen(c);
+        }}
+      />
+
+      <RoleManagerModal
+        open={roleManagerOpen}
+        onClose={() => setRoleManagerOpen(false)}
+        firebaseUser={firebaseUser}
+        totalSavedSearches={totalSavedSearches}
+        uniqueSearchedPlayers={uniqueSearchedPlayers}
+        customRoles={customRoles}
+        adminToken={adminToken}
+        onAdminTokenChange={setAdminToken}
+        onRolesUpdated={() => void refreshRolesAndMetrics()}
       />
 
       <ApiKeySettingsModal

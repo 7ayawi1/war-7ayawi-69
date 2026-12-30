@@ -21,6 +21,7 @@ import {
 } from '../lib/wareraMath';
 import { formatCompactNumber, formatExactNumber } from '../lib/formatters';
 import { GameItemIcon, SkillIcon } from './WarEraIcons';
+import { EquipmentTierRecommender } from './EquipmentTierRecommender';
 
 interface BuildAndSimSectionProps {
   importedCitizen: CitizenSnapshot | null;
@@ -453,6 +454,9 @@ export function BuildAndSimSection({
               </div>
             </div>
           </section>
+
+          {/* Tiered Equipment Set Recommender with Real Market Prices & PNG Icons */}
+          <EquipmentTierRecommender />
 
           {/* AI Tactical Advisor Card */}
           <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 space-y-4">

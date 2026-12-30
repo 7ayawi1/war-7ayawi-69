@@ -1,0 +1,103 @@
+{
+  "entities": {
+    "PlayerStat": {
+      "title": "PlayerStat",
+      "description": "Saved search history and snapshot stats for WarEra players.",
+      "type": "object",
+      "properties": {
+        "playerId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "countryCode": { "type": "string", "maxLength": 10 },
+        "muName": { "type": "string", "maxLength": 100 },
+        "avatarUrl": { "type": "string", "maxLength": 300 },
+        "level": { "type": "number" },
+        "weeklyDamage": { "type": "number" },
+        "totalDamage": { "type": "number" },
+        "wealth": { "type": "number" },
+        "searchCount": { "type": "number" },
+        "lastSearchedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["playerId", "username", "searchCount", "lastSearchedAt"]
+    },
+    "AppMetrics": {
+      "title": "AppMetrics",
+      "description": "Global counters persisted across sessions for searches and tracked players.",
+      "type": "object",
+      "properties": {
+        "totalSearches": { "type": "number" },
+        "uniquePlayersCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["totalSearches", "uniquePlayersCount", "updatedAt"]
+    },
+    "CustomRole": {
+      "title": "CustomRole",
+      "description": "Admin-managed custom player role/title rules.",
+      "type": "object",
+      "properties": {
+        "roleId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "labelAr": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "descriptionAr": { "type": "string", "maxLength": 240 },
+        "category": { "type": "string", "enum": ["damage", "wealth", "level", "special", "coalition"] },
+        "colorHex": { "type": "string", "maxLength": 16, "pattern": "^#[0-9a-fA-F]{3,8}$" },
+        "targetUsername": { "type": "string", "maxLength": 80 },
+        "minLevel": { "type": "number" },
+        "maxWeeklyDamage": { "type": "number" },
+        "minWealth": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roleId", "labelAr", "category", "active", "createdBy", "createdAt"]
+    },
+    "HistorySnapshot": {
+      "title": "HistorySnapshot",
+      "description": "Time-series snapshot for 7/30/90 day damage and wealth growth tracking.",
+      "type": "object",
+      "properties": {
+        "snapshotId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entityType": { "type": "string", "enum": ["country", "player", "alliance"] },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entityName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "weeklyDamage": { "type": "number" },
+        "totalDamage": { "type": "number" },
+        "wealth": { "type": "number" },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recordedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["snapshotId", "entityType", "entityId", "entityName", "weeklyDamage", "totalDamage", "wealth", "recordedBy", "recordedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized admin UID registry for role management.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/player_stats/{playerId}": {
+      "schema": { "$ref": "#/entities/PlayerStat" },
+      "description": "Publicly readable non-PII WarEra player search counters and cached stats."
+    },
+    "/app_metrics/{metricId}": {
+      "schema": { "$ref": "#/entities/AppMetrics" },
+      "description": "Global search and tracked-player counters."
+    },
+    "/custom_roles/{roleId}": {
+      "schema": { "$ref": "#/entities/CustomRole" },
+      "description": "Custom roles managed strictly by verified admins."
+    },
+    "/history_snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/HistorySnapshot" },
+      "description": "Historical damage and wealth snapshots for 7/30/90 day growth deltas."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Protected admin role allowlist."
+    }
+  }
+}

@@ -18,8 +18,8 @@ export default defineConfig(() => {
           name: 'War 7ayawi — تحليلات العراق والتحالف',
           short_name: 'War 7ayawi',
           description: 'منصة عربية شاملة لتحليلات مجتمع WarEra — العراق وتحالف P.A.S.T.A. والسوق والمحاكي.',
-          theme_color: '#081812',
-          background_color: '#081812',
+          theme_color: '#071018',
+          background_color: '#071018',
           display: 'standalone',
           start_url: '/',
           scope: '/',
@@ -32,6 +32,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [
             {

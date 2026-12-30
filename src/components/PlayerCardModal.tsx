@@ -1,6 +1,6 @@
 import { Award, Check, Download, KeyRound, ShieldAlert, Sliders, Sparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CitizenSnapshot, SkillKey } from '../types/warera';
+import type { CitizenSnapshot, CustomRoleRule, SkillKey } from '../types/warera';
 import { evaluatePlayerTitles } from '../lib/playerTitles';
 import { getPlaystyleLabelAr } from '../lib/countryNamesAr';
 import { countryCodeToFlag, formatCompactNumber, formatExactNumber } from '../lib/formatters';
@@ -9,6 +9,7 @@ import { SkillIcon } from './WarEraIcons';
 
 interface PlayerCardModalProps {
   citizen: CitizenSnapshot | null;
+  customRoles?: CustomRoleRule[];
   onClose: () => void;
   onOpenBuilderForCitizen: (citizen: CitizenSnapshot) => void;
   onOpenApiKeyModal?: () => void;
@@ -191,49 +192,56 @@ function drawPlayerCardCanvas(
   }
   ctx.restore();
 
-  // Username & subtitle
+  // Username & subtitle (safe spacing & auto-scale for long names)
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'center';
+  ctx.direction = 'ltr';
   ctx.fillStyle = theme.text;
-  ctx.font = 'bold 58px system-ui, -apple-system, sans-serif';
-  ctx.fillText(citizen.username, cx, 452);
+  let nameFontSize = 56;
+  ctx.font = `bold ${nameFontSize}px system-ui, -apple-system, sans-serif`;
+  while (nameFontSize > 34 && ctx.measureText(citizen.username).width > W - 180) {
+    nameFontSize -= 2;
+    ctx.font = `bold ${nameFontSize}px system-ui, -apple-system, sans-serif`;
+  }
+  ctx.fillText(citizen.username, cx, 444);
 
   ctx.direction = 'rtl';
   ctx.fillStyle = theme.sub;
-  ctx.font = '600 28px system-ui, -apple-system, sans-serif';
-  const muText = citizen.muName ? ` · وحدة ${citizen.muName}` : ' · مقاتل مستقل';
-  ctx.fillText(`${citizen.countryName} · Lv.${citizen.level}${muText}`, cx, 502);
+  ctx.font = '600 25px system-ui, -apple-system, sans-serif';
+  const muText = citizen.muName ? ` · ${citizen.muName}` : ' · مستقل';
+  const subText = `${citizen.countryName} · Lv.${citizen.level}${muText}`;
+  ctx.fillText(subText, cx, 498, W - 160);
 
   // Rarity Badge Pill
   ctx.save();
   const badgeText = `الندرة: ${evaluated.rarityLabelAr} (${evaluated.titles.length} ${evaluated.titles.length === 1 ? 'لقب' : 'ألقاب'})`;
-  ctx.font = 'bold 28px system-ui, sans-serif';
-  const bw = Math.min(W - 180, ctx.measureText(badgeText).width + 88);
+  ctx.font = 'bold 26px system-ui, sans-serif';
+  const bw = Math.min(W - 180, ctx.measureText(badgeText).width + 84);
   const bx = cx - bw / 2;
-  const by = 532;
-  roundRect(ctx, bx, by, bw, 58, 29);
+  const by = 528;
+  roundRect(ctx, bx, by, bw, 56, 28);
   ctx.fillStyle = `${borderAccent}26`;
   ctx.fill();
   ctx.lineWidth = 3;
   ctx.strokeStyle = borderAccent;
   ctx.stroke();
   ctx.fillStyle = theme.text;
-  ctx.fillText(badgeText, cx, by + 39);
+  ctx.fillText(badgeText, cx, by + 37);
   ctx.restore();
 
-  // Stats KPI Grid (Weekly / Daily / Total / Playstyle)
+  // Stats KPI Grid (Weekly / Total / Daily / Wealth or Playstyle)
   const kpis = [
     { label: 'الدمج الأسبوعي', val: formatCompactNumber(citizen.weeklyDamage), color: theme.accent },
     { label: 'الدمج الكلي (Total)', val: formatCompactNumber(citizen.totalDamage), color: theme.text },
-    { label: 'المعدل اليومي', val: formatCompactNumber(citizen.estimatedDailyDamage), color: '#38bdf8' },
+    { label: 'الثروة المقدرة', val: formatCompactNumber(citizen.wealth ?? 0), color: '#fbbf24' },
     { label: 'نمط اللعب', val: getPlaystyleLabelAr(citizen.playstyle), color: '#34d399' },
   ];
 
   const gridX = 84;
-  const gridY = 626;
-  const gap = 24;
+  const gridY = 616;
+  const gap = 22;
   const boxW = (W - gridX * 2 - gap) / 2;
-  const boxH = 132;
+  const boxH = 126;
 
   kpis.forEach((k, idx) => {
     const col = idx % 2;
@@ -242,7 +250,7 @@ function drawPlayerCardCanvas(
     const y = gridY + row * (boxH + gap);
 
     ctx.fillStyle = theme.panel;
-    roundRect(ctx, x, y, boxW, boxH, 24);
+    roundRect(ctx, x, y, boxW, boxH, 22);
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.strokeStyle = 'rgba(255,255,255,0.12)';
@@ -251,18 +259,18 @@ function drawPlayerCardCanvas(
     ctx.textAlign = 'center';
     ctx.direction = 'rtl';
     ctx.fillStyle = theme.sub;
-    ctx.font = '600 24px system-ui, sans-serif';
-    ctx.fillText(k.label, x + boxW / 2, y + 48);
+    ctx.font = '600 22px system-ui, sans-serif';
+    ctx.fillText(k.label, x + boxW / 2, y + 44);
 
     ctx.direction = idx === 3 ? 'rtl' : 'ltr';
     ctx.fillStyle = k.color;
-    ctx.font = 'bold 42px system-ui, sans-serif';
-    ctx.fillText(k.val, x + boxW / 2, y + 102);
+    ctx.font = 'bold 40px system-ui, sans-serif';
+    ctx.fillText(k.val, x + boxW / 2, y + 96);
   });
 
-  // Earned Titles Section
-  const titleBoxY = 928;
-  const titleBoxH = 252;
+  // Earned Titles Section — generous vertical padding so heading NEVER collides with pills
+  const titleBoxY = 910;
+  const titleBoxH = 294;
   ctx.fillStyle = theme.panel;
   roundRect(ctx, 84, titleBoxY, W - 168, titleBoxH, 28);
   ctx.fill();
@@ -273,46 +281,57 @@ function drawPlayerCardCanvas(
   ctx.direction = 'rtl';
   ctx.textAlign = 'center';
   ctx.fillStyle = borderAccent;
-  ctx.font = 'bold 30px system-ui, sans-serif';
-  ctx.fillText('الألقاب والرولات المستحقة', cx, titleBoxY + 48);
-
-  // Render titles in clean wrapped rows
   ctx.font = 'bold 28px system-ui, sans-serif';
+  ctx.fillText('الألقاب والرولات المستحقة', cx, titleBoxY + 50);
+
+  // Subtle divider line below heading
+  ctx.beginPath();
+  ctx.moveTo(150, titleBoxY + 72);
+  ctx.lineTo(W - 150, titleBoxY + 72);
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Render titles in clean wrapped rows ALWAYS starting below divider (y >= titleBoxY + 124)
+  ctx.font = 'bold 22px system-ui, sans-serif';
   const titles = evaluated.titles.map((t) => t.labelAr);
   const chipRows: string[][] = [];
   let currentRow: string[] = [];
   let currentWidth = 0;
-  const maxRowWidth = W - 240;
+  const maxRowWidth = W - 236;
 
   for (const label of titles) {
-    const w = ctx.measureText(label).width + 54;
-    if (currentRow.length > 0 && currentWidth + w + 16 > maxRowWidth) {
+    const measured = Math.min(maxRowWidth, ctx.measureText(label).width + 42);
+    if (currentRow.length > 0 && currentWidth + measured + 14 > maxRowWidth) {
       chipRows.push(currentRow);
       currentRow = [label];
-      currentWidth = w;
+      currentWidth = measured;
     } else {
       currentRow.push(label);
-      currentWidth += w + (currentRow.length > 1 ? 16 : 0);
+      currentWidth += measured + (currentRow.length > 1 ? 14 : 0);
     }
   }
   if (currentRow.length > 0) chipRows.push(currentRow);
 
-  const rowHeight = 68;
-  const totalBlockH = chipRows.length * rowHeight;
-  let startY = titleBoxY + 130 - (totalBlockH - rowHeight) / 2;
-  if (chipRows.length === 1) startY = titleBoxY + 130;
-  if (chipRows.length >= 3) startY = titleBoxY + 94;
+  const visibleRows = chipRows.slice(0, 3);
+  const rowStep = 62;
+  const startY =
+    visibleRows.length === 1
+      ? titleBoxY + 180
+      : visibleRows.length === 2
+        ? titleBoxY + 146
+        : titleBoxY + 118;
 
-  chipRows.slice(0, 3).forEach((row, rIdx) => {
-    const widths = row.map((txt) => ctx.measureText(txt).width + 54);
-    const totalW = widths.reduce((a, b) => a + b, 0) + (row.length - 1) * 16;
+  visibleRows.forEach((row, rIdx) => {
+    const widths = row.map((txt) => Math.min(maxRowWidth, ctx.measureText(txt).width + 42));
+    const totalW = widths.reduce((a, b) => a + b, 0) + (row.length - 1) * 14;
     let cursorX = cx + totalW / 2;
-    const y = startY + rIdx * 66;
+    const y = startY + rIdx * rowStep;
 
     row.forEach((txt, i) => {
       const cw = widths[i];
       const chipX = cursorX - cw;
-      roundRect(ctx, chipX, y - 34, cw, 54, 16);
+      roundRect(ctx, chipX, y - 28, cw, 48, 14);
       ctx.fillStyle = `${borderAccent}2e`;
       ctx.fill();
       ctx.lineWidth = 2;
@@ -321,8 +340,8 @@ function drawPlayerCardCanvas(
 
       ctx.fillStyle = theme.text;
       ctx.textAlign = 'center';
-      ctx.fillText(txt, chipX + cw / 2, y + 3);
-      cursorX = chipX - 16;
+      ctx.fillText(txt, chipX + cw / 2, y + 4, cw - 18);
+      cursorX = chipX - 14;
     });
   });
 
@@ -337,17 +356,18 @@ function drawPlayerCardCanvas(
         ? 'مستعد لتناول الكبسولة'
         : 'جاهزية الكبسولة قيد الشحن';
   ctx.fillStyle = citizen.isPilled ? '#34d399' : citizen.hasDebuff ? '#fb7185' : '#fbbf24';
-  ctx.font = '600 26px system-ui, sans-serif';
-  ctx.fillText(pillText, cx, 1228);
+  ctx.font = '600 24px system-ui, sans-serif';
+  ctx.fillText(pillText, cx, 1244);
 
   ctx.direction = 'ltr';
   ctx.fillStyle = theme.sub;
-  ctx.font = '500 22px system-ui, sans-serif';
-  ctx.fillText(`War 7ayawi Analytics · ID: ${citizen.id.slice(-8)} · warera.io`, cx, 1272);
+  ctx.font = '500 21px system-ui, sans-serif';
+  ctx.fillText(`War 7ayawi Analytics · ID: ${citizen.id.slice(-8)} · warera.io`, cx, 1284);
 }
 
 export function PlayerCardModal({
   citizen,
+  customRoles = [],
   onClose,
   onOpenBuilderForCitizen,
   onOpenApiKeyModal,
@@ -359,8 +379,8 @@ export function PlayerCardModal({
   const [avatarImg, setAvatarImg] = useState<HTMLImageElement | null>(null);
 
   const evaluated = useMemo(
-    () => (citizen ? evaluatePlayerTitles(citizen) : null),
-    [citizen]
+    () => (citizen ? evaluatePlayerTitles(citizen, customRoles) : null),
+    [citizen, customRoles]
   );
 
   const hasUserKey = typeof window !== 'undefined' && Boolean(loadUserWarEraApiKey());

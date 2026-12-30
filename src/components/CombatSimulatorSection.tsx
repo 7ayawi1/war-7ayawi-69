@@ -1,5 +1,5 @@
-import { Clock, Swords } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { Clock, RefreshCw, Search, Swords, TrendingUp } from 'lucide-react';
+import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import type { CitizenSnapshot, SkillKey, UnifiedPlayerProfile } from '../types/warera';
 import {
   AMMO_CATALOG,
@@ -26,7 +26,10 @@ import {
 } from '../lib/wareraAssets';
 import { createEmptySkillLevels, getSkillStatValue } from '../lib/wareraMath';
 import { formatCompactNumber, formatExactNumber } from '../lib/formatters';
+import { calculateBattleProfitRange } from '../lib/warCalculationsV2';
+import { getWarEraRequestHeaders } from '../lib/wareraApiKey';
 import { GameItemIcon, SkillIcon } from './WarEraIcons';
+import { BountyLossWidget } from './BountyLossWidget';
 
 interface CombatSimulatorSectionProps {
   importedCitizen: CitizenSnapshot | null;
@@ -73,6 +76,21 @@ export function CombatSimulatorSection({ importedCitizen, unifiedProfile }: Comb
   const [foodPrice, setFoodPrice] = useState<number>(2.4);
   const [ammoPrice, setAmmoPrice] = useState<number>(0.75);
   const [pillPrice, setPillPrice] = useState<number>(18);
+  const [livePrices, setLivePrices] = useState<Record<string, number>>({});
+  const [isLivePricesLoaded, setIsLivePricesLoaded] = useState(false);
+
+  // Direct Live Import from WarEra
+  const [importQuery, setImportQuery] = useState('');
+  const [importingPlayer, setImportingPlayer] = useState(false);
+  const [importedName, setImportedName] = useState<string | null>(importedCitizen?.username ?? null);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  // Battle Profit & Loss (±10% margin) State
+  const [battleHits, setBattleHits] = useState(60);
+  const [weaponWearCost, setWeaponWearCost] = useState(25);
+  const [lootCasesValue, setLootCasesValue] = useState(85);
+  const [bountyEarnings, setBountyEarnings] = useState(40);
+  const [companyIncome, setCompanyIncome] = useState(20);
 
   // Weapon vs Weapon Soft-Cap Duel State
   const [duelWeaponB, setDuelWeaponB] = useState<'knife' | 'gun' | 'rifle' | 'sniper' | 'tank' | 'jet'>('rifle');
@@ -109,6 +127,11 @@ export function CombatSimulatorSection({ importedCitizen, unifiedProfile }: Comb
 
   useEffect(() => {
     if (!importedCitizen) return;
+    setImportedName(importedCitizen.username);
+    if (typeof importedCitizen.militaryRank === 'number' && importedCitizen.militaryRank > 0) {
+      setMilitaryRankPercent(Math.round(importedCitizen.militaryRank));
+    }
+    setUsePill(Boolean(importedCitizen.isPilled));
     setSkills((prev) => {
       const next = { ...prev };
       (Object.keys(next) as SkillKey[]).forEach((k) => {
@@ -119,6 +142,68 @@ export function CombatSimulatorSection({ importedCitizen, unifiedProfile }: Comb
       return next;
     });
   }, [importedCitizen]);
+
+  useEffect(() => {
+    fetch('/api/warera/market', { headers: getWarEraRequestHeaders() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.prices && typeof data.prices === 'object') {
+          const p = data.prices as Record<string, number>;
+          setLivePrices(p);
+          setIsLivePricesLoaded(true);
+          if (p[ammo] > 0) setAmmoPrice(Number(p[ammo].toFixed(2)));
+          if (p[food] > 0) setFoodPrice(Number(p[food].toFixed(2)));
+          if (p.cocain > 0) setPillPrice(Number(p.cocain.toFixed(2)));
+          if (weapon !== 'none' && p[weapon] > 0) setWeaponWearCost(Number((p[weapon] * 0.35).toFixed(2)));
+        }
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const syncLivePricesForSelection = (nextAmmo = ammo, nextFood = food, nextWeapon = weapon) => {
+    if (livePrices[nextAmmo] > 0) setAmmoPrice(Number(livePrices[nextAmmo].toFixed(2)));
+    if (livePrices[nextFood] > 0) setFoodPrice(Number(livePrices[nextFood].toFixed(2)));
+    if (livePrices.cocain > 0) setPillPrice(Number(livePrices.cocain.toFixed(2)));
+    if (nextWeapon !== 'none' && livePrices[nextWeapon] > 0) {
+      setWeaponWearCost(Number((livePrices[nextWeapon] * 0.35).toFixed(2)));
+    }
+  };
+
+  const handleImportPlayerFromGame = async (e: FormEvent) => {
+    e.preventDefault();
+    const q = importQuery.trim();
+    if (!q) return;
+    setImportingPlayer(true);
+    setImportError(null);
+    try {
+      const res = await fetch(`/api/warera/lookup-user?q=${encodeURIComponent(q)}`, {
+        headers: getWarEraRequestHeaders(),
+      });
+      if (!res.ok) throw new Error('لم يتم العثور على هذا اللاعب في اللعبة.');
+      const data = (await res.json()) as { citizen?: CitizenSnapshot };
+      if (!data.citizen) throw new Error('لم يتم العثور على بيانات اللاعب.');
+      const c = data.citizen;
+      setImportedName(c.username);
+      setUsePill(Boolean(c.isPilled));
+      if (typeof c.militaryRank === 'number' && c.militaryRank > 0) {
+        setMilitaryRankPercent(Math.round(c.militaryRank));
+      }
+      setSkills((prev) => {
+        const next = { ...prev };
+        (Object.keys(next) as SkillKey[]).forEach((k) => {
+          if (typeof c.skills?.[k] === 'number') {
+            next[k] = c.skills[k]!;
+          }
+        });
+        return next;
+      });
+    } catch (err) {
+      setImportError((err as Error).message || 'تعذر استيراد مهارات اللاعب.');
+    } finally {
+      setImportingPlayer(false);
+    }
+  };
 
   function applySetPreset(preset: 'starter' | 'standard' | 'elite' | 'mythic') {
     if (preset === 'starter') {
@@ -266,6 +351,23 @@ export function CombatSimulatorSection({ importedCitizen, unifiedProfile }: Comb
     [hitsDuringPill, hitsDuringDebuff, hitsDuringClean]
   );
 
+  const battleProfit = useMemo(
+    () =>
+      calculateBattleProfitRange({
+        hits: battleHits,
+        weaponWearCost,
+        ammoUnitPrice: ammoPrice,
+        foodUnits: Math.max(1, Math.ceil(battleHits / 10)),
+        foodUnitPrice: foodPrice,
+        usePill,
+        pillUnitPrice: pillPrice,
+        lootCasesValue,
+        bountyEarnings,
+        companyIncome,
+      }),
+    [battleHits, weaponWearCost, ammoPrice, foodPrice, usePill, pillPrice, lootCasesValue, bountyEarnings, companyIncome]
+  );
+
   const weaponTier = weapon === 'none' ? undefined : WEAPON_TIER_MAP[weapon];
   const ammoTier = ammo === 'none' ? undefined : AMMO_TIER_MAP[ammo];
   const foodTier = FOOD_TIER_MAP[food];
@@ -335,6 +437,45 @@ export function CombatSimulatorSection({ importedCitizen, unifiedProfile }: Comb
           ))}
         </div>
       </div>
+
+      {/* Live Game Player/Skills Import & Market Price Sync Bar */}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+        <form onSubmit={(e) => void handleImportPlayerFromGame(e)} className="flex flex-1 min-w-[260px] flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[180px]">
+            <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+            <input
+              type="text"
+              value={importQuery}
+              onChange={(e) => setImportQuery(e.target.value)}
+              placeholder="استورد مهارات لاعب من اللعبة (اسم أو ID مثل 7ayawi)..."
+              aria-label="استيراد مهارات لاعب من اللعبة"
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] py-2 pr-9 pl-3 text-xs text-[var(--text-primary)]"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={importingPlayer}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-bold text-[var(--accent-fg)] disabled:opacity-60"
+          >
+            {importingPlayer ? 'جارٍ الاستيراد...' : 'استيراد المهارات'}
+          </button>
+          {importedName && (
+            <span className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+              تم الاستيراد: <bdi dir="ltr">{importedName}</bdi>
+            </span>
+          )}
+          {importError && <span className="text-[11px] font-semibold text-rose-400">{importError}</span>}
+        </form>
+
+        <button
+          type="button"
+          onClick={() => syncLivePricesForSelection()}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:border-[var(--accent-primary)]"
+        >
+          <RefreshCw className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+          <span>{isLivePricesLoaded ? 'مزامنة أسعار السوق الحية' : 'الأسعار مرجعية'}</span>
+        </button>
+      </section>
 
       {/* Live Combat Telemetry Strip */}
       <section className="grid grid-cols-2 gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:grid-cols-3 lg:grid-cols-6 text-xs">
@@ -1049,6 +1190,129 @@ export function CombatSimulatorSection({ importedCitizen, unifiedProfile }: Comb
           </p>
         </section>
       </div>
+
+      {/* Battle Profit & Loss Calculator (±10% Confidence Margin) */}
+      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-extrabold text-[var(--text-primary)]">
+              <TrendingUp className="h-5 w-5 text-emerald-400" />
+              حاسبة ربح وخسارة المعركة (هامش دقة تقريبي ±10%)
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              تحسب: (الصناديق واللوت + الباونتي والعقود + دخل الشركات) − (استهلاك السلاح + الذخيرة + الطعام + الكبسولة) طوال المعركة.
+            </p>
+          </div>
+          <span
+            className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${
+              battleProfit.isProfitable
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                : 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+            }`}
+          >
+            {battleProfit.isProfitable ? 'ربح متوقع' : 'خسارة متوقعة'} ({battleProfit.roiPct >= 0 ? '+' : ''}
+            {battleProfit.roiPct}%)
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 text-xs">
+          <label className="space-y-1">
+            <span className="text-[var(--text-muted)]">عدد ضربات المعركة</span>
+            <input
+              type="number"
+              min={1}
+              value={battleHits}
+              onChange={(e) => setBattleHits(Math.max(0, Number(e.target.value) || 0))}
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono-num text-[var(--text-primary)]"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-[var(--text-muted)]">كلفة/استهلاك السلاح</span>
+            <input
+              type="number"
+              step="0.5"
+              min={0}
+              value={weaponWearCost}
+              onChange={(e) => setWeaponWearCost(Math.max(0, Number(e.target.value) || 0))}
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono-num text-[var(--text-primary)]"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-[var(--text-muted)]">قيمة الصناديق واللوت</span>
+            <input
+              type="number"
+              step="1"
+              min={0}
+              value={lootCasesValue}
+              onChange={(e) => setLootCasesValue(Math.max(0, Number(e.target.value) || 0))}
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono-num text-[var(--text-primary)]"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-[var(--text-muted)]">الباونتي والعقود</span>
+            <input
+              type="number"
+              step="1"
+              min={0}
+              value={bountyEarnings}
+              onChange={(e) => setBountyEarnings(Math.max(0, Number(e.target.value) || 0))}
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono-num text-[var(--text-primary)]"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-[var(--text-muted)]">دخل الشركات المساعد</span>
+            <input
+              type="number"
+              step="1"
+              min={0}
+              value={companyIncome}
+              onChange={(e) => setCompanyIncome(Math.max(0, Number(e.target.value) || 0))}
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono-num text-[var(--text-primary)]"
+            />
+          </label>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 text-xs">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
+            <span className="block text-[11px] text-[var(--text-muted)]">إجمالي الصرف</span>
+            <span className="font-mono-num text-lg font-extrabold text-rose-400">
+              {battleProfit.totalSpent.toFixed(2)} عملة
+            </span>
+            <span className="block text-[10px] text-[var(--text-muted)]">
+              ذخيرة {battleProfit.ammoCost} · طعام {battleProfit.foodCost} · كبسولة {battleProfit.pillCost}
+            </span>
+          </div>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
+            <span className="block text-[11px] text-[var(--text-muted)]">إجمالي العائد</span>
+            <span className="font-mono-num text-lg font-extrabold text-emerald-400">
+              {battleProfit.totalRevenue.toFixed(2)} عملة
+            </span>
+          </div>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
+            <span className="block text-[11px] text-[var(--text-muted)]">صافي الربح/الخسارة</span>
+            <span
+              className={`font-mono-num text-lg font-extrabold ${
+                battleProfit.isProfitable ? 'text-emerald-400' : 'text-rose-400'
+              }`}
+            >
+              {battleProfit.netProfit >= 0 ? '+' : ''}
+              {battleProfit.netProfit.toFixed(2)} عملة
+            </span>
+          </div>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
+            <span className="block text-[11px] text-[var(--text-muted)]">النطاق التقريبي (±10%)</span>
+            <span className="font-mono-num text-sm font-bold text-[var(--accent-primary)]">
+              {battleProfit.netMin10Pct.toFixed(1)} إلى {battleProfit.netMax10Pct.toFixed(1)}
+            </span>
+          </div>
+        </div>
+        <p className="rounded-lg bg-[var(--bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)]">
+          {battleProfit.verdictAr}
+        </p>
+      </section>
+
+      {/* Max Loss per 1000 Damage & Bounty / Contract Calculator */}
+      <BountyLossWidget />
     </div>
   );
 }

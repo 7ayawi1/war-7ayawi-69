@@ -1,0 +1,195 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // === Reusable Helpers ===
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'alhyawykazm5@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidPlayerStat(data, playerId) {
+      return data.keys().hasAll(['playerId', 'username', 'searchCount', 'lastSearchedAt'])
+        && data.keys().hasOnly([
+          'playerId', 'username', 'countryCode', 'muName', 'avatarUrl',
+          'level', 'weeklyDamage', 'totalDamage', 'wealth', 'searchCount', 'lastSearchedAt'
+        ])
+        && data.playerId == playerId
+        && isValidId(data.playerId)
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 80
+        && (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 10))
+        && (!('muName' in data) || (data.muName is string && data.muName.size() <= 100))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 300))
+        && (!('level' in data) || (data.level is number && data.level >= 0 && data.level <= 500))
+        && (!('weeklyDamage' in data) || (data.weeklyDamage is number && data.weeklyDamage >= 0))
+        && (!('totalDamage' in data) || (data.totalDamage is number && data.totalDamage >= 0))
+        && (!('wealth' in data) || (data.wealth is number && data.wealth >= 0))
+        && data.searchCount is number && data.searchCount >= 1 && data.searchCount <= 10000000
+        && data.lastSearchedAt == request.time;
+    }
+
+    function isValidAppMetrics(data) {
+      return data.keys().hasAll(['totalSearches', 'uniquePlayersCount', 'updatedAt'])
+        && data.keys().hasOnly(['totalSearches', 'uniquePlayersCount', 'updatedAt'])
+        && data.totalSearches is number && data.totalSearches >= 0 && data.totalSearches <= 100000000
+        && data.uniquePlayersCount is number && data.uniquePlayersCount >= 0 && data.uniquePlayersCount <= 10000000
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCustomRole(data, roleId) {
+      return data.keys().hasAll(['roleId', 'labelAr', 'category', 'active', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly([
+          'roleId', 'labelAr', 'descriptionAr', 'category', 'colorHex',
+          'targetUsername', 'minLevel', 'maxWeeklyDamage', 'minWealth',
+          'active', 'createdBy', 'createdAt'
+        ])
+        && data.roleId == roleId
+        && isValidId(data.roleId)
+        && data.labelAr is string && data.labelAr.size() >= 1 && data.labelAr.size() <= 80
+        && (!('descriptionAr' in data) || (data.descriptionAr is string && data.descriptionAr.size() <= 240))
+        && data.category in ['damage', 'wealth', 'level', 'special', 'coalition']
+        && (!('colorHex' in data) || (data.colorHex is string && data.colorHex.size() <= 16 && data.colorHex.matches('^#[0-9a-fA-F]{3,8}$')))
+        && (!('targetUsername' in data) || (data.targetUsername is string && data.targetUsername.size() <= 80))
+        && (!('minLevel' in data) || (data.minLevel is number && data.minLevel >= 0 && data.minLevel <= 500))
+        && (!('maxWeeklyDamage' in data) || (data.maxWeeklyDamage is number && data.maxWeeklyDamage >= 0))
+        && (!('minWealth' in data) || (data.minWealth is number && data.minWealth >= 0))
+        && data.active is bool
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidHistorySnapshot(data, snapshotId) {
+      return data.keys().hasAll([
+        'snapshotId', 'entityType', 'entityId', 'entityName',
+        'weeklyDamage', 'totalDamage', 'wealth', 'recordedBy', 'recordedAt'
+      ])
+        && data.keys().hasOnly([
+          'snapshotId', 'entityType', 'entityId', 'entityName',
+          'weeklyDamage', 'totalDamage', 'wealth', 'recordedBy', 'recordedAt'
+        ])
+        && data.snapshotId == snapshotId
+        && isValidId(data.snapshotId)
+        && data.entityType in ['country', 'player', 'alliance']
+        && isValidId(data.entityId)
+        && data.entityName is string && data.entityName.size() >= 1 && data.entityName.size() <= 100
+        && data.weeklyDamage is number && data.weeklyDamage >= 0
+        && data.totalDamage is number && data.totalDamage >= 0
+        && data.wealth is number && data.wealth >= 0
+        && data.recordedBy == request.auth.uid
+        && data.recordedAt == request.time;
+    }
+
+    // === Public Non-PII Player Search Counters ===
+    match /player_stats/{playerId} {
+      allow get: if isValidId(playerId);
+      allow list: if resource.data.searchCount >= 1;
+      allow create: if isVerifiedUser()
+        && isValidId(playerId)
+        && isValidPlayerStat(incoming(), playerId)
+        && incoming().searchCount == 1;
+      allow update: if isVerifiedUser()
+        && isValidId(playerId)
+        && isValidPlayerStat(incoming(), playerId)
+        && incoming().playerId == existing().playerId
+        && (
+          isAdmin() ||
+          (
+            incoming().searchCount == existing().searchCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'username', 'countryCode', 'muName', 'avatarUrl',
+              'level', 'weeklyDamage', 'totalDamage', 'wealth',
+              'searchCount', 'lastSearchedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(playerId);
+    }
+
+    // === Global Search Metrics ===
+    match /app_metrics/{metricId} {
+      allow get: if isValidId(metricId) && metricId == 'global';
+      allow create: if isVerifiedUser()
+        && metricId == 'global'
+        && isValidAppMetrics(incoming());
+      allow update: if isVerifiedUser()
+        && metricId == 'global'
+        && isValidAppMetrics(incoming())
+        && (
+          isAdmin() ||
+          (
+            incoming().totalSearches == existing().totalSearches + 1 &&
+            incoming().uniquePlayersCount >= existing().uniquePlayersCount &&
+            incoming().uniquePlayersCount <= existing().uniquePlayersCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalSearches', 'uniquePlayersCount', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // === Custom Roles & Titles (Admin-Only Mutations) ===
+    match /custom_roles/{roleId} {
+      allow get: if isValidId(roleId);
+      allow list: if resource.data.active == true || isAdmin();
+      allow create: if isAdmin()
+        && isValidId(roleId)
+        && isValidCustomRole(incoming(), roleId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(roleId)
+        && isValidCustomRole(incoming(), roleId)
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'labelAr', 'descriptionAr', 'category', 'colorHex',
+          'targetUsername', 'minLevel', 'maxWeeklyDamage', 'minWealth', 'active'
+        ]);
+      allow delete: if isAdmin() && isValidId(roleId);
+    }
+
+    // === 7/30/90 Day History Snapshots ===
+    match /history_snapshots/{snapshotId} {
+      allow get: if isValidId(snapshotId);
+      allow list: if resource.data.entityType in ['country', 'player', 'alliance'];
+      allow create: if isVerifiedUser()
+        && isValidId(snapshotId)
+        && isValidHistorySnapshot(incoming(), snapshotId);
+      allow update: if isAdmin()
+        && isValidId(snapshotId)
+        && isValidHistorySnapshot(incoming(), snapshotId);
+      allow delete: if isAdmin() && isValidId(snapshotId);
+    }
+
+    // === Admins Allowlist (strictly owner-read / admin-managed) ===
+    match /admins/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update, delete: if isAdmin() && isValidId(uid);
+    }
+  }
+}

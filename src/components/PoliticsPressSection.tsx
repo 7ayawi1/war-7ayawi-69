@@ -2,10 +2,12 @@ import { Check, Copy, Download, GraduationCap, Landmark, Newspaper, Users } from
 import { useEffect, useMemo, useState } from 'react';
 import { calculateBudgetRunway, calculateRecruitRoadmap, calculateTaxImpact } from '../lib/communityToolsMath';
 import { formatCompactNumber, formatExactNumber, formatTimeArabic } from '../lib/formatters';
-import type { OverviewPayload, PoliticsArchivePayload } from '../types/warera';
+import type { CitizenSnapshot, OverviewPayload, PoliticsArchivePayload } from '../types/warera';
+import { EntityAvatar } from './EntityAvatar';
 
 interface PoliticsPressSectionProps {
   overview: OverviewPayload;
+  onInspectCitizen?: (citizen: CitizenSnapshot) => void;
 }
 
 const inputCls =
@@ -34,7 +36,7 @@ const QUIZ_QUESTIONS = [
   },
 ];
 
-export function PoliticsPressSection({ overview }: PoliticsPressSectionProps) {
+export function PoliticsPressSection({ overview, onInspectCitizen }: PoliticsPressSectionProps) {
   const [archive, setArchive] = useState<PoliticsArchivePayload | null>(null);
   const [loadingArchive, setLoadingArchive] = useState(true);
 
@@ -121,28 +123,63 @@ export function PoliticsPressSection({ overview }: PoliticsPressSectionProps) {
           </div>
 
           {gov ? (
-            <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
-              {gov.president && (
-                <div className="rounded-lg bg-[var(--bg-elevated)] p-3">
-                  <span className="block text-[11px] text-[var(--accent-primary)]">{gov.president.roleAr}</span>
-                  <span className="font-bold text-[var(--text-primary)]" dir="ltr">{gov.president.username}</span>
-                </div>
-              )}
-              {gov.vicePresident && (
-                <div className="rounded-lg bg-[var(--bg-elevated)] p-3">
-                  <span className="block text-[11px] text-[var(--text-muted)]">{gov.vicePresident.roleAr}</span>
-                  <span className="font-bold text-[var(--text-primary)]" dir="ltr">{gov.vicePresident.username}</span>
-                </div>
-              )}
-              {gov.ministers.map((m) => (
-                <div key={`${m.id}-${m.roleAr}`} className="rounded-lg bg-[var(--bg-elevated)] p-3">
-                  <span className="block text-[11px] text-[var(--text-muted)]">{m.roleAr}</span>
-                  <span className="font-semibold text-[var(--text-primary)]" dir="ltr">{m.username}</span>
-                </div>
+            <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 md:grid-cols-3">
+              {[
+                ...(gov.president ? [gov.president] : []),
+                ...(gov.vicePresident ? [gov.vicePresident] : []),
+                ...gov.ministers,
+              ].map((leader) => (
+                <button
+                  key={`${leader.id}-${leader.roleAr}`}
+                  type="button"
+                  onClick={() =>
+                    onInspectCitizen?.({
+                      id: leader.id,
+                      username: leader.username,
+                      countryId: overview.iraq.id,
+                      countryName: overview.iraq.nameAr,
+                      countryCode: overview.iraq.code,
+                      level: leader.level || 1,
+                      weeklyDamage: leader.weeklyDamage || 0,
+                      totalDamage: 0,
+                      estimatedDailyDamage: Math.round((leader.weeklyDamage || 0) / 7),
+                      wealth: leader.wealth || 0,
+                      playstyle: 'war',
+                      isPilled: false,
+                      hasDebuff: false,
+                      isPillReady: false,
+                      buffsPercent: 0,
+                      debuffsPercent: 0,
+                      hungerCurrent: 0,
+                      hungerMax: 4,
+                      healthCurrent: 0,
+                      healthMax: 100,
+                      energyCurrent: 0,
+                      energyMax: 100,
+                      avatarUrl: leader.avatarUrl,
+                      skills: {},
+                      source: 'live',
+                    })
+                  }
+                  className="flex items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-right hover:border-[var(--accent-primary)] transition-colors"
+                >
+                  <EntityAvatar src={leader.avatarUrl} name={leader.username} size="md" />
+                  <div className="min-w-0">
+                    <span className="block text-[10px] font-semibold text-[var(--accent-primary)] truncate">
+                      {leader.roleAr}
+                    </span>
+                    <bdi dir="ltr" className="block font-bold text-[var(--text-primary)] truncate">
+                      {leader.username}
+                    </bdi>
+                    {leader.level ? (
+                      <span className="block font-mono-num text-[10px] text-[var(--text-muted)]">Lv.{leader.level}</span>
+                    ) : null}
+                  </div>
+                </button>
               ))}
-              <div className="rounded-lg bg-[var(--bg-elevated)] p-3">
+              <div className="flex flex-col justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
                 <span className="block text-[11px] text-[var(--text-muted)]">أعضاء البرلمان</span>
-                <span className="font-mono-num text-base font-bold text-[var(--text-primary)]">{gov.congressCount}</span>
+                <span className="font-mono-num text-lg font-extrabold text-[var(--text-primary)]">{gov.congressCount}</span>
               </div>
             </div>
           ) : (
@@ -178,18 +215,21 @@ export function PoliticsPressSection({ overview }: PoliticsPressSectionProps) {
           ) : !archive || archive.parties.length === 0 ? (
             <p className="py-6 text-xs text-[var(--text-muted)]">لا توجد أحزاب مرصودة حالياً.</p>
           ) : (
-            <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
+            <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
               {archive.parties.map((party) => (
-                <div key={party.id} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-[var(--text-primary)]">{party.name}</span>
-                    <span className="font-mono-num text-[11px] text-emerald-700 dark:text-emerald-400">
-                      {party.membersCount} عضو {party.seatsCount > 0 ? `· ${party.seatsCount} مقعد` : ''}
-                    </span>
+                <div key={party.id} className="flex items-start gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs">
+                  <EntityAvatar src={party.avatarUrl} name={party.name} size="md" shape="square" />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[var(--text-primary)] truncate">{party.name}</span>
+                      <span className="font-mono-num text-[11px] text-emerald-700 dark:text-emerald-400 shrink-0">
+                        {party.membersCount} عضو {party.seatsCount > 0 ? `· ${party.seatsCount} مقعد` : ''}
+                      </span>
+                    </div>
+                    {party.description && (
+                      <p className="text-[11px] text-[var(--text-muted)] line-clamp-2">{party.description}</p>
+                    )}
                   </div>
-                  {party.description && (
-                    <p className="text-[11px] text-[var(--text-muted)] line-clamp-2">{party.description}</p>
-                  )}
                 </div>
               ))}
             </div>

@@ -2,49 +2,55 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
+  /* Default Brand-New Launch Theme: Tactical Steel & Electric Cyan */
   :root,
-  [data-theme='obsidian'] {
-    --bg-canvas: #090e14;
-    --bg-surface: #111822;
-    --bg-elevated: #0d141d;
-    --border-subtle: #1e293b;
-    --text-primary: #f1f5f9;
-    --text-secondary: #cbd5e1;
-    --text-muted: #94a3b8;
-    --accent-primary: #f59e0b;
-    --accent-hover: #fbbf24;
-    --accent-fg: #090e14;
-    --accent-soft: rgba(245, 158, 11, 0.12);
+  [data-theme='steel'] {
+    --bg-canvas: #071018;
+    --bg-surface: #0d1a26;
+    --bg-elevated: #122333;
+    --border-subtle: #1e3a52;
+    --text-primary: #f0f9ff;
+    --text-secondary: #bae6fd;
+    --text-muted: #7da6c2;
+    --accent-primary: #06b6d4;
+    --accent-hover: #22d3ee;
+    --accent-fg: #04131c;
+    --accent-soft: rgba(6, 182, 212, 0.14);
+    --accent-secondary: #f97316;
     color-scheme: dark;
   }
 
-  [data-theme='emerald'] {
-    --bg-canvas: #05110e;
-    --bg-surface: #0a1d17;
-    --bg-elevated: #061611;
-    --border-subtle: #184236;
-    --text-primary: #ecfdf5;
-    --text-secondary: #d1fae5;
-    --text-muted: #6ee7b7;
-    --accent-primary: #f59e0b;
-    --accent-hover: #fbbf24;
-    --accent-fg: #05110e;
-    --accent-soft: rgba(245, 158, 11, 0.14);
+  /* Royal Crimson & Champagne Gold Theme */
+  [data-theme='royal'] {
+    --bg-canvas: #120911;
+    --bg-surface: #1e101c;
+    --bg-elevated: #281625;
+    --border-subtle: #42243d;
+    --text-primary: #fdf4f8;
+    --text-secondary: #f5d0e3;
+    --text-muted: #c08ca9;
+    --accent-primary: #e8b84b;
+    --accent-hover: #f5d073;
+    --accent-fg: #180914;
+    --accent-soft: rgba(232, 184, 75, 0.15);
+    --accent-secondary: #fb7185;
     color-scheme: dark;
   }
 
-  [data-theme='light'] {
-    --bg-canvas: #f1f5f9;
-    --bg-surface: #ffffff;
-    --bg-elevated: #f8fafc;
-    --border-subtle: #cbd5e1;
-    --text-primary: #0f172a;
-    --text-secondary: #334155;
-    --text-muted: #475569;
-    --accent-primary: #b45309;
-    --accent-hover: #92400e;
+  /* Daylight Warm Parchment & Deep Navy Theme */
+  [data-theme='daylight'] {
+    --bg-canvas: #f4f1ea;
+    --bg-surface: #fffdf9;
+    --bg-elevated: #ece6d9;
+    --border-subtle: #d2c7b1;
+    --text-primary: #0f2136;
+    --text-secondary: #2a4360;
+    --text-muted: #556b82;
+    --accent-primary: #0e7490;
+    --accent-hover: #155e75;
     --accent-fg: #ffffff;
-    --accent-soft: rgba(180, 83, 9, 0.1);
+    --accent-soft: rgba(14, 116, 144, 0.11);
+    --accent-secondary: #c2410c;
     color-scheme: light;
   }
 
@@ -56,6 +62,11 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     overflow-x: hidden;
+    background-image: radial-gradient(
+      ellipse 80% 45% at 50% -12%,
+      var(--accent-soft),
+      transparent 70%
+    );
   }
 
   .font-mono-num {
@@ -65,6 +76,15 @@
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+
+  /* Thin polished horizontal scrollbar for top nav tabs */
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
   }
 }
 

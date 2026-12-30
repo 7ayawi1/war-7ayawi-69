@@ -350,6 +350,30 @@ export function calculateCaseLuckAndEv(
   const expectedValuePerCase = p * rareAvgValue + (1 - p) * commonAvgValue;
   const netEvPerCase = expectedValuePerCase - casePrice;
 
+  const totalCost = n * casePrice;
+  const expectedGrossReturn = n * expectedValuePerCase;
+  const expectedNetProfit = expectedGrossReturn - totalCost;
+  const rangeMargin = Math.max(Math.abs(expectedNetProfit) * 0.1, totalCost * 0.1);
+  const rangeMin10Pct = expectedNetProfit - rangeMargin;
+  const rangeMax10Pct = expectedNetProfit + rangeMargin;
+
+  // Probability of ending in profit across N cases (Normal approximation of Binomial drops)
+  const rareSpread = rareAvgValue - commonAvgValue;
+  let winProbabilityPct = expectedNetProfit >= 0 ? 55 : 25;
+  let breakEvenRareDrops = n;
+  if (rareSpread > 0) {
+    const exactBreakEven = (totalCost - n * commonAvgValue) / rareSpread;
+    breakEvenRareDrops = Math.max(0, Math.ceil(exactBreakEven));
+    if (stdDev > 0) {
+      const zBreak = (exactBreakEven - 0.5 - expectedRare) / stdDev;
+      const probLoss = 0.5 * (1 + erf(zBreak / Math.SQRT2));
+      winProbabilityPct = Number(Math.max(0.5, Math.min(99.5, (1 - probLoss) * 100)).toFixed(1));
+    } else {
+      winProbabilityPct = expectedRare >= exactBreakEven ? 99 : 1;
+    }
+  }
+  const lossProbabilityPct = Number(Math.max(0, 100 - winProbabilityPct).toFixed(1));
+
   return {
     expectedRare: Number(expectedRare.toFixed(2)),
     zScore: Number(zScore.toFixed(2)),
@@ -357,6 +381,14 @@ export function calculateCaseLuckAndEv(
     expectedValuePerCase: Number(expectedValuePerCase.toFixed(2)),
     netEvPerCase: Number(netEvPerCase.toFixed(2)),
     isPositiveEv: netEvPerCase >= 0,
+    totalCost: Number(totalCost.toFixed(2)),
+    expectedGrossReturn: Number(expectedGrossReturn.toFixed(2)),
+    expectedNetProfit: Number(expectedNetProfit.toFixed(2)),
+    rangeMin10Pct: Number(rangeMin10Pct.toFixed(2)),
+    rangeMax10Pct: Number(rangeMax10Pct.toFixed(2)),
+    breakEvenRareDrops,
+    winProbabilityPct,
+    lossProbabilityPct,
   };
 }
 

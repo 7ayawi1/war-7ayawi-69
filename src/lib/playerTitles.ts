@@ -1,4 +1,4 @@
-import type { CitizenSnapshot } from '../types/warera';
+import type { CitizenSnapshot, CustomRoleRule } from '../types/warera';
 
 export type TitleRarityTier = 'normal' | 'rare' | 'legendary' | 'anomaly' | 'developer';
 
@@ -8,6 +8,7 @@ export interface PlayerTitleEntry {
   category:
     | 'damage'
     | 'weekly'
+    | 'wealth'
     | 'level'
     | 'combat'
     | 'survival'
@@ -17,6 +18,7 @@ export interface PlayerTitleEntry {
     | 'coalition'
     | 'special';
   descriptionAr: string;
+  colorHex?: string;
 }
 
 export interface EvaluatedPlayerTitles {
@@ -169,6 +171,16 @@ export const PLAYER_TITLE_CATALOG: PlayerTitleEntry[] = [
   { id: 'co_alliance_voice', labelAr: 'سفير الميدان', category: 'coalition', descriptionAr: 'يمثل دولته بأحسن صورة' },
   { id: 'co_brotherhood', labelAr: 'حليف الأخوة', category: 'coalition', descriptionAr: 'تعاون مستمر في ساحات التحالف' },
   { id: 'co_free_agent', labelAr: 'الفارس الحر', category: 'coalition', descriptionAr: 'مقاتل مستقل يبحث عن وحدته المثالية' },
+
+  // === Wealth Classification & Low-Damage (Lv.24+ < 10M) Roles ===
+  { id: 'wl_billionaire', labelAr: 'ملياردير الحرب', category: 'wealth', descriptionAr: 'ثروة تتجاوز 50,000 عملة في التصنيف' },
+  { id: 'wl_whale', labelAr: 'حوت الخزينة', category: 'wealth', descriptionAr: 'ثروة كبرى بين 20,000 و50,000 عملة' },
+  { id: 'wl_prince', labelAr: 'أمير التجارة', category: 'wealth', descriptionAr: 'ثروة راسخة فوق 7,500 عملة' },
+  { id: 'wl_rising_cap', labelAr: 'رأس المال الصاعد', category: 'wealth', descriptionAr: 'رصيد تجاري نامٍ فوق 2,500 عملة' },
+  { id: 'wl_thrifty', labelAr: 'محافظ على الخزينة', category: 'wealth', descriptionAr: 'ثروة تشغيلية متواضعة ومستقرة' },
+  { id: 'low_dmg_24', labelAr: 'خامل الساحة (Lv.24+ · أقل من 10M)', category: 'damage', descriptionAr: 'مستوى 24 فأعلى ودمج كلي أقل من 10 مليون' },
+  { id: 'low_dmg_watcher', labelAr: 'شاهد على الجبهة', category: 'damage', descriptionAr: 'مستوى 24+ بدمج كلي أقل من 10M وأسبوعي أقل من مليون' },
+  { id: 'combo_rich_quiet', labelAr: 'ثري الساحة الصامت', category: 'wealth', descriptionAr: 'يمتلك ثروة ممتازة مع دمج كلي أقل من 10M' },
 ];
 
 export const SPECIAL_OVERRIDE_TITLES: Record<'7ayawi' | 'overseer' | 'khaleesi', PlayerTitleEntry[]> = {
@@ -335,6 +347,22 @@ function scoreCandidateTitles(citizen: CitizenSnapshot): PlayerTitleEntry[] {
   if (!citizen.muId) push('co_free_agent', 38);
   else push('co_mu_veteran', 44);
 
+  // Wealth Classification
+  const wealth = Number(citizen.wealth || 0);
+  if (wealth >= 50_000) push('wl_billionaire', 115);
+  else if (wealth >= 20_000) push('wl_whale', 102);
+  else if (wealth >= 7_500) push('wl_prince', 88);
+  else if (wealth >= 2_500) push('wl_rising_cap', 68);
+  else if (wealth > 0) push('wl_thrifty', 30);
+
+  // Low-Damage rule: Level >= 24 AND total career damage < 10M AND weekly < 10M
+  // Veteran high-damage players (e.g. Lv.47 with 98.32M total) MUST NEVER receive this!
+  if (lv >= 24 && t < 10_000_000 && w < 10_000_000) {
+    push('low_dmg_24', 108);
+    if (w < 1_000_000) push('low_dmg_watcher', 104);
+    if (wealth >= 5_000) push('combo_rich_quiet', 99);
+  }
+
   candidates.sort((a, b) => b.score - a.score);
 
   const uniqueIds = new Set<string>();
@@ -348,22 +376,64 @@ function scoreCandidateTitles(citizen: CitizenSnapshot): PlayerTitleEntry[] {
   return ordered;
 }
 
+function matchesCustomRule(citizen: CitizenSnapshot, rule: CustomRoleRule): boolean {
+  if (!rule.active) return false;
+  const uname = (citizen.username || '').trim().toLowerCase();
+  if (rule.targetUsername && rule.targetUsername.trim()) {
+    if (uname !== rule.targetUsername.trim().toLowerCase()) return false;
+  }
+  if (typeof rule.minLevel === 'number' && (citizen.level || 0) < rule.minLevel) return false;
+  if (typeof rule.maxWeeklyDamage === 'number' && (citizen.weeklyDamage || 0) >= rule.maxWeeklyDamage) return false;
+  if (typeof rule.minWealth === 'number' && (citizen.wealth || 0) < rule.minWealth) return false;
+  // Require at least one condition so empty rules don't blast everyone
+  return Boolean(
+    rule.targetUsername?.trim() ||
+      typeof rule.minLevel === 'number' ||
+      typeof rule.maxWeeklyDamage === 'number' ||
+      typeof rule.minWealth === 'number'
+  );
+}
+
 /**
  * Evaluates a citizen's rarity tier and assigned Arabic titles.
  * Mandatory exact overrides:
  * - "7ayawi"   -> 5 titles: المطور, التاجر, المجاهد, اللواء, عدو اوفرسيل
  * - "overseer" -> includes "زنديق"
  * - "khaleesi" -> includes "أم التنانين (Mother of Dragons)"
+ * Automatic extra rule:
+ * - Level >= 24 && totalDamage < 10,000,000 && weeklyDamage < 10,000,000 -> "خامل الساحة (Lv.24+ · أقل من 10M)"
  */
-export function evaluatePlayerTitles(citizen: CitizenSnapshot): EvaluatedPlayerTitles {
+export function evaluatePlayerTitles(
+  citizen: CitizenSnapshot,
+  customRules: CustomRoleRule[] = []
+): EvaluatedPlayerTitles {
   const key = (citizen.username || '').trim().toLowerCase();
+  const customMatches: PlayerTitleEntry[] = customRules
+    .filter((r) => matchesCustomRule(citizen, r))
+    .map((r) => ({
+      id: `custom_${r.id}`,
+      labelAr: r.labelAr,
+      category: r.category,
+      descriptionAr: r.descriptionAr || 'رول مخصص مضاف من الإدارة',
+      colorHex: r.colorHex,
+    }));
+
+  const dedupeTitles = (list: PlayerTitleEntry[]): PlayerTitleEntry[] => {
+    const seen = new Set<string>();
+    return list.filter((t) => {
+      const k = t.labelAr.trim().toLowerCase();
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  };
 
   if (key === '7ayawi') {
     return {
       rarity: 'developer',
       rarityLabelAr: 'مطور المنصة / خاص',
       rarityCountTarget: 5,
-      titles: [...SPECIAL_OVERRIDE_TITLES['7ayawi']],
+      titles: dedupeTitles([...SPECIAL_OVERRIDE_TITLES['7ayawi'], ...customMatches]),
       isSpecialOverride: true,
       overrideKey: '7ayawi',
       accentColorHex: '#fbbf24',
@@ -374,15 +444,25 @@ export function evaluatePlayerTitles(citizen: CitizenSnapshot): EvaluatedPlayerT
 
   const rarityInfo = determineRarityTier(citizen);
   const ranked = scoreCandidateTitles(citizen);
+  const totalCareerDamage = citizen.totalDamage || 0;
+  const isLowDmgCandidate =
+    (citizen.level || 0) >= 24 &&
+    totalCareerDamage < 10_000_000 &&
+    (citizen.weeklyDamage || 0) < 10_000_000;
+  const mandatoryLowDmg = isLowDmgCandidate
+    ? ranked.find((t) => t.id === 'low_dmg_24')
+    : undefined;
 
   if (key === 'overseer') {
     const forced = SPECIAL_OVERRIDE_TITLES.overseer[0];
-    const extras = ranked.filter((t) => t.id !== forced.id).slice(0, Math.max(0, rarityInfo.count - 1));
+    const extras = ranked.filter((t) => t.id !== forced.id);
+    const combined = dedupeTitles([forced, ...customMatches, ...extras]);
+    const finalCount = Math.max(rarityInfo.count, customMatches.length + 1);
     return {
       rarity: rarityInfo.rarity,
       rarityLabelAr: rarityInfo.labelAr,
       rarityCountTarget: rarityInfo.count,
-      titles: [forced, ...extras],
+      titles: combined.slice(0, finalCount),
       isSpecialOverride: true,
       overrideKey: 'overseer',
       accentColorHex: rarityInfo.accentColorHex,
@@ -393,12 +473,14 @@ export function evaluatePlayerTitles(citizen: CitizenSnapshot): EvaluatedPlayerT
 
   if (key === 'khaleesi') {
     const forced = SPECIAL_OVERRIDE_TITLES.khaleesi[0];
-    const extras = ranked.filter((t) => t.id !== forced.id).slice(0, Math.max(0, rarityInfo.count - 1));
+    const extras = ranked.filter((t) => t.id !== forced.id);
+    const combined = dedupeTitles([forced, ...customMatches, ...extras]);
+    const finalCount = Math.max(rarityInfo.count, customMatches.length + 1);
     return {
       rarity: rarityInfo.rarity,
       rarityLabelAr: rarityInfo.labelAr,
       rarityCountTarget: rarityInfo.count,
-      titles: [forced, ...extras],
+      titles: combined.slice(0, finalCount),
       isSpecialOverride: true,
       overrideKey: 'khaleesi',
       accentColorHex: rarityInfo.accentColorHex,
@@ -407,12 +489,34 @@ export function evaluatePlayerTitles(citizen: CitizenSnapshot): EvaluatedPlayerT
     };
   }
 
+  // Regular players: strictly enforce rarity count (Normal 1, Rare 2, Legendary 3, Anomaly 4)
+  const uniqueCustom = dedupeTitles(customMatches);
+  const remainingRanked = ranked.filter(
+    (t) => !uniqueCustom.some((c) => c.labelAr.trim().toLowerCase() === t.labelAr.trim().toLowerCase())
+  );
+  const neededFromRanked = Math.max(0, rarityInfo.count - uniqueCustom.length);
+  const selectedRanked = remainingRanked.slice(0, neededFromRanked);
+
+  if (
+    mandatoryLowDmg &&
+    !selectedRanked.some((t) => t.id === mandatoryLowDmg.id) &&
+    !uniqueCustom.some((c) => c.labelAr.trim().toLowerCase() === mandatoryLowDmg.labelAr.trim().toLowerCase())
+  ) {
+    if (selectedRanked.length > 0) {
+      selectedRanked[selectedRanked.length - 1] = mandatoryLowDmg;
+    } else {
+      selectedRanked.push(mandatoryLowDmg);
+    }
+  }
+
+  const finalTitles = dedupeTitles([...uniqueCustom, ...selectedRanked]);
+
   return {
     rarity: rarityInfo.rarity,
     rarityLabelAr: rarityInfo.labelAr,
     rarityCountTarget: rarityInfo.count,
-    titles: ranked.slice(0, rarityInfo.count),
-    isSpecialOverride: false,
+    titles: finalTitles,
+    isSpecialOverride: customMatches.length > 0,
     accentColorHex: rarityInfo.accentColorHex,
     badgeClass: rarityInfo.badgeClass,
     cardBorderHex: rarityInfo.cardBorderHex,

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -11,6 +12,7 @@ import type {
   CitizenSnapshot,
   CoalitionRolesPayload,
   CountrySummary,
+  CustomRoleRule,
   GovernmentLeader,
   GovernmentSnapshot,
   MarketIntelligencePayload,
@@ -23,6 +25,8 @@ import type {
   PoliticalPartyInfo,
   PoliticsArchivePayload,
   PoliticsTimelineEntry,
+  ProxyCountriesPayload,
+  ProxyCountrySnapshot,
   SkillKey,
   TimeMachinePoint,
   WarHistoryPayload,
@@ -397,6 +401,13 @@ function buildCitizenFromBatch(
   };
   const weeklyDamage = Number(lite.rankings?.weeklyUserDamages?.value ?? 0);
   const totalDamage = Number(lite.stats?.damagesCount ?? lite.rankings?.userDamages?.value ?? 0);
+  const wealth = Number(
+    lite.rankings?.userWealth?.value ??
+      lite.wealth ??
+      lite.wallet?.money ??
+      lite.money ??
+      0
+  );
 
   return {
     id: lite._id,
@@ -410,6 +421,7 @@ function buildCitizenFromBatch(
     weeklyDamage,
     totalDamage,
     estimatedDailyDamage: Math.round(weeklyDamage / 7),
+    wealth: Number.isFinite(wealth) && wealth >= 0 ? Math.round(wealth) : 0,
     playstyle,
     isPilled: readiness.isPilled,
     hasDebuff: readiness.hasDebuff,
@@ -423,6 +435,16 @@ function buildCitizenFromBatch(
     energyCurrent: Math.round(energyCurrent),
     energyMax: Math.round(energyMax),
     avatarUrl: lite.avatarUrl,
+    lastConnectionAt: lite.dates?.lastConnectionAt || undefined,
+    lastWorkAt: lite.dates?.lastWorkAt || undefined,
+    militaryRank: Number(lite.militaryRank ?? 0),
+    weeklyRank: Number(lite.rankings?.weeklyUserDamages?.rank ?? 0) || undefined,
+    totalDamageRank: Number(lite.rankings?.userDamages?.rank ?? 0) || undefined,
+    wealthRank: Number(lite.rankings?.userWealth?.rank ?? 0) || undefined,
+    bountyTotal: Number(lite.rankings?.userBounty?.value ?? 0) || 0,
+    bountyRank: Number(lite.rankings?.userBounty?.rank ?? 0) || undefined,
+    mercenaryEarnings: Number(lite.rankings?.userMercenaryEarnings?.value ?? 0) || 0,
+    casesOpened: Number(lite.rankings?.userCasesOpened?.value ?? 0) || 0,
     skills: skillLevels,
     source: 'live',
   };
@@ -777,16 +799,27 @@ function getCoalitionRolesSnapshot(): CoalitionRolesPayload {
 }
 
 async function fetchLiveOverview(): Promise<OverviewPayload> {
-  const [countriesRaw, alliancesPaged, battlesPaged, weeklyUsersRank, totalUsersRank, weeklyMuRank, totalMuRank] =
-    await Promise.all([
-      getCountriesRawCached(),
-      trpcGet<{ items: any[] }>('alliance.getManyPaginated', { limit: 50 }),
-      trpcGet<{ items: any[] }>('battle.getBattles', { isActive: true, limit: 100 }),
-      trpcGet<{ items: any[] }>('ranking.getRanking', { rankingType: 'weeklyUserDamages' }),
-      trpcGet<{ items: any[] }>('ranking.getRanking', { rankingType: 'userDamages' }),
-      getMuWeeklyRankingCached(),
-      trpcGet<{ items: any[] }>('ranking.getRanking', { rankingType: 'muDamages' }),
-    ]);
+  const [
+    countriesRaw,
+    alliancesPaged,
+    battlesPaged,
+    weeklyUsersRank,
+    totalUsersRank,
+    wealthUsersRank,
+    weeklyMuRank,
+    totalMuRank,
+    wealthMuRank,
+  ] = await Promise.all([
+    getCountriesRawCached(),
+    trpcGet<{ items: any[] }>('alliance.getManyPaginated', { limit: 50 }),
+    trpcGet<{ items: any[] }>('battle.getBattles', { isActive: true, limit: 100 }),
+    trpcGet<{ items: any[] }>('ranking.getRanking', { rankingType: 'weeklyUserDamages' }),
+    trpcGet<{ items: any[] }>('ranking.getRanking', { rankingType: 'userDamages' }),
+    trpcGet<{ items: any[] }>('ranking.getRanking', { rankingType: 'userWealth' }).catch(() => ({ items: [] })),
+    getMuWeeklyRankingCached(),
+    trpcGet<{ items: any[] }>('ranking.getRanking', { rankingType: 'muDamages' }),
+    trpcGet<{ items: any[] }>('ranking.getRanking', { rankingType: 'muWealth' }).catch(() => ({ items: [] })),
+  ]);
 
   const iraqRaw =
     countriesRaw.find((c) => c._id === IRAQ_ID || c.code === 'iq') ?? countriesRaw[0];
@@ -919,7 +952,7 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
   const [iraqUsersPage, latestMusPage, dimeoMu] = await Promise.all([
     trpcGet<{ items: Array<{ _id: string }> }>('user.getUsersByCountry', {
       countryId: iraqRaw._id,
-      limit: 10,
+      limit: 30,
     }).catch(() => ({ items: [] })),
     trpcGet<{ items: any[] }>('mu.getManyPaginated', { limit: 30 }).catch(() => ({ items: [] })),
     trpcGet<any>('mu.getById', { muId: DIMEO_ID }, 6000).catch(() => null),
@@ -933,24 +966,33 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
     muNameMap.set(dimeoMu._id, dimeoMu.name);
   }
 
-  // Enrich top 8 weekly MUs + top 4 total MUs (deduplicated) to stay under rate limit
-  const topWeeklyRankMus = (weeklyMuRank?.items ?? []).slice(0, 14);
-  const topTotalRankMus = (totalMuRank?.items ?? []).slice(0, 10);
+  // Batch-hydrate top 35 weekly MUs, top 25 total MUs, and top 25 wealth MUs (eliminates MU-xxxxx placeholders)
+  const topWeeklyRankMus = (weeklyMuRank?.items ?? []).slice(0, 35);
+  const topTotalRankMus = (totalMuRank?.items ?? []).slice(0, 25);
+  const topWealthRankMus = (wealthMuRank?.items ?? []).slice(0, 25);
   const uniqueMuIds = Array.from(
     new Set([
-      ...topWeeklyRankMus.slice(0, 8).map((m: any) => m.mu),
-      ...topTotalRankMus.slice(0, 4).map((m: any) => m.mu),
+      ...topWeeklyRankMus.map((m: any) => m.mu),
+      ...topTotalRankMus.map((m: any) => m.mu),
+      ...topWealthRankMus.map((m: any) => m.mu),
     ])
   )
-    .filter((id) => id !== DIMEO_ID)
-    .slice(0, 8);
+    .filter((id) => Boolean(id) && id !== DIMEO_ID)
+    .slice(0, 50);
 
-  const muDetails = await mapWithConcurrency(uniqueMuIds, 4, async (muId) => {
-    const mu = await trpcGet<any>('mu.getById', { muId }, 5000);
-    if (!mu?._id) return null;
-    muNameMap.set(mu._id, mu.name);
-    return mu;
-  });
+  const muDetails: any[] = [];
+  for (let i = 0; i < uniqueMuIds.length; i += 25) {
+    const chunk = uniqueMuIds.slice(i, i + 25);
+    const batch = await trpcBatchGet<any>(chunk.map((muId) => ({ procedure: 'mu.getById', input: { muId } }))).catch(
+      () => []
+    );
+    for (const mu of batch) {
+      if (mu?._id) {
+        muNameMap.set(mu._id, mu.name);
+        muDetails.push(mu);
+      }
+    }
+  }
   const muByIdMap = new Map<string, any>(muDetails.map((m) => [m._id, m]));
   if (dimeoMu?._id) muByIdMap.set(dimeoMu._id, dimeoMu);
 
@@ -968,9 +1010,14 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
         ? rankItem.value
         : detail?.rankings?.muDamages?.value ?? 0
     );
+    const wealthVal = Number(
+      rankItem.type === 'muWealth'
+        ? rankItem.value
+        : detail?.rankings?.muWealth?.value ?? detail?.wealth ?? 0
+    );
     return {
       id: rankItem.mu,
-      name: detail?.name ?? `MU-${String(rankItem.mu).slice(-5)}`,
+      name: detail?.name ?? muNameMap.get(rankItem.mu) ?? `وحدة #${rankItem.rank ?? ''}`,
       countryId: cId,
       countryName: cInfo.nameAr,
       countryCode: cInfo.code,
@@ -980,6 +1027,7 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
       totalDamage: totalDmg,
       estimatedDailyDamage: Math.round(weeklyDmg / 7),
       monthlyDamage: Number(detail?.leveling?.monthlyDamages ?? 0),
+      wealth: Math.round(wealthVal),
       rank: Number(rankItem.rank ?? 0),
       tier: String(rankItem.tier ?? ''),
       avatarUrl: detail?.avatarUrl,
@@ -988,24 +1036,38 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
 
   const topWeeklyMus = topWeeklyRankMus.map(buildMuSummary);
   const topTotalMus = topTotalRankMus.map(buildMuSummary);
+  const topWealthMus =
+    topWealthRankMus.length > 0
+      ? topWealthRankMus.map(buildMuSummary)
+      : [...topWeeklyMus].sort((a, b) => (b.wealth ?? 0) - (a.wealth ?? 0)).slice(0, 25);
 
-  // Use batched tRPC scan: 16 citizens in standard mode, up to 40 when a WarEra API key is active
+  // Use batched tRPC scan: up to 80 in standard mode, up to 150 when a WarEra API key is active
   const boostedKey = Boolean(getActiveWarEraApiKey());
-  const scanTarget = boostedKey ? 40 : 25;
+  const scanTarget = boostedKey ? 150 : 80;
   const weeklyRankUsers = weeklyUsersRank?.items ?? [];
   const totalRankUsers = totalUsersRank?.items ?? [];
+  const wealthRankUsers = wealthUsersRank?.items ?? [];
 
   const iraqAndAllianceRankUserIds = weeklyRankUsers
     .filter((u: any) => u.country === iraqRaw._id || allianceCountryIds.has(u.country) || iraqAlliesSet.has(u.country))
-    .slice(0, boostedKey ? 18 : 10)
+    .slice(0, boostedKey ? 45 : 22)
     .map((u: any) => u.user);
 
-  const iraqMuMemberIds = Array.isArray(dimeoMu?.members) ? dimeoMu.members.slice(0, boostedKey ? 14 : 8) : [];
-  const iraqRecentIds = (iraqUsersPage?.items ?? []).slice(0, boostedKey ? 10 : 6).map((u) => u._id);
-  const globalTopIds = weeklyRankUsers.slice(0, boostedKey ? 8 : 5).map((u: any) => u.user);
+  const iraqMuMemberIds = Array.isArray(dimeoMu?.members) ? dimeoMu.members.slice(0, boostedKey ? 28 : 14) : [];
+  const iraqRecentIds = (iraqUsersPage?.items ?? []).slice(0, boostedKey ? 28 : 14).map((u) => u._id);
+  const globalWeeklyTopIds = weeklyRankUsers.slice(0, boostedKey ? 50 : 30).map((u: any) => u.user);
+  const globalTotalTopIds = totalRankUsers.slice(0, boostedKey ? 30 : 16).map((u: any) => u.user);
+  const globalWealthTopIds = wealthRankUsers.slice(0, boostedKey ? 35 : 20).map((u: any) => u.user);
 
   const allIdsToScan = Array.from(
-    new Set([...iraqAndAllianceRankUserIds, ...iraqMuMemberIds, ...iraqRecentIds, ...globalTopIds])
+    new Set([
+      ...globalWeeklyTopIds,
+      ...iraqAndAllianceRankUserIds,
+      ...globalTotalTopIds,
+      ...globalWealthTopIds,
+      ...iraqMuMemberIds,
+      ...iraqRecentIds,
+    ])
   ).slice(0, scanTarget);
 
   const scannedCitizens: CitizenSnapshot[] = [];
@@ -1091,72 +1153,62 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
     )
     .sort((a, b) => b.weeklyDamage - a.weeklyDamage || b.level - a.level);
 
-  // Build leaderboards preserving exact ranking order
-  const topWeeklyCitizens: CitizenSnapshot[] = weeklyRankUsers.slice(0, 20).map((item: any) => {
+  // Build leaderboards preserving exact ranking order (expanded up to 50)
+  const buildFallbackCitizen = (item: any, field: 'weekly' | 'total' | 'wealth'): CitizenSnapshot => {
+    const cInfo = countryMap.get(item.country) ?? { name: 'Unknown', nameAr: 'غير معروف', code: 'xx' };
+    const val = Number(item.value ?? 0);
+    return {
+      id: item.user,
+      username: `مقاتل #${item.rank}`,
+      countryId: item.country ?? '',
+      countryName: cInfo.nameAr,
+      countryCode: cInfo.code,
+      muId: item.mu,
+      muName: item.mu ? muNameMap.get(item.mu) : undefined,
+      level: 0,
+      weeklyDamage: field === 'weekly' ? val : 0,
+      totalDamage: field === 'total' ? val : 0,
+      estimatedDailyDamage: field === 'weekly' ? Math.round(val / 7) : 0,
+      wealth: field === 'wealth' ? Math.round(val) : 0,
+      playstyle: 'war',
+      isPilled: false,
+      hasDebuff: false,
+      isPillReady: false,
+      buffsPercent: 0,
+      debuffsPercent: 0,
+      hungerCurrent: 0,
+      hungerMax: 4,
+      healthCurrent: 0,
+      healthMax: 100,
+      energyCurrent: 0,
+      energyMax: 100,
+      skills: {},
+      source: 'live',
+    };
+  };
+
+  const topWeeklyCitizens: CitizenSnapshot[] = weeklyRankUsers.slice(0, 50).map((item: any) => {
     const scanned = citizenById.get(item.user);
     if (scanned) return { ...scanned, weeklyDamage: Number(item.value ?? scanned.weeklyDamage) };
-    const cInfo = countryMap.get(item.country) ?? { name: 'Unknown', nameAr: 'غير معروف', code: 'xx' };
-    return {
-      id: item.user,
-      username: `مقاتل #${item.rank}`,
-      countryId: item.country ?? '',
-      countryName: cInfo.nameAr,
-      countryCode: cInfo.code,
-      muId: item.mu,
-      muName: item.mu ? muNameMap.get(item.mu) : undefined,
-      level: 0,
-      weeklyDamage: Number(item.value ?? 0),
-      totalDamage: 0,
-      estimatedDailyDamage: Math.round(Number(item.value ?? 0) / 7),
-      playstyle: 'war',
-      isPilled: false,
-      hasDebuff: false,
-      isPillReady: false,
-      buffsPercent: 0,
-      debuffsPercent: 0,
-      hungerCurrent: 0,
-      hungerMax: 4,
-      healthCurrent: 0,
-      healthMax: 100,
-      energyCurrent: 0,
-      energyMax: 100,
-      skills: {},
-      source: 'live',
-    };
+    return buildFallbackCitizen(item, 'weekly');
   });
 
-  const topTotalCitizens: CitizenSnapshot[] = totalRankUsers.slice(0, 15).map((item: any) => {
+  const topTotalCitizens: CitizenSnapshot[] = totalRankUsers.slice(0, 40).map((item: any) => {
     const scanned = citizenById.get(item.user);
     if (scanned) return { ...scanned, totalDamage: Number(item.value ?? scanned.totalDamage) };
-    const cInfo = countryMap.get(item.country) ?? { name: 'Unknown', nameAr: 'غير معروف', code: 'xx' };
-    return {
-      id: item.user,
-      username: `مقاتل #${item.rank}`,
-      countryId: item.country ?? '',
-      countryName: cInfo.nameAr,
-      countryCode: cInfo.code,
-      muId: item.mu,
-      muName: item.mu ? muNameMap.get(item.mu) : undefined,
-      level: 0,
-      weeklyDamage: 0,
-      totalDamage: Number(item.value ?? 0),
-      estimatedDailyDamage: 0,
-      playstyle: 'war',
-      isPilled: false,
-      hasDebuff: false,
-      isPillReady: false,
-      buffsPercent: 0,
-      debuffsPercent: 0,
-      hungerCurrent: 0,
-      hungerMax: 4,
-      healthCurrent: 0,
-      healthMax: 100,
-      energyCurrent: 0,
-      energyMax: 100,
-      skills: {},
-      source: 'live',
-    };
+    return buildFallbackCitizen(item, 'total');
   });
+
+  const topWealthCitizens: CitizenSnapshot[] =
+    wealthRankUsers.length > 0
+      ? wealthRankUsers.slice(0, 40).map((item: any) => {
+          const scanned = citizenById.get(item.user);
+          if (scanned) return { ...scanned, wealth: Math.round(Number(item.value ?? scanned.wealth ?? 0)) };
+          return buildFallbackCitizen(item, 'wealth');
+        })
+      : [...scannedCitizens]
+          .sort((a, b) => (b.wealth ?? 0) - (a.wealth ?? 0))
+          .slice(0, 40);
 
   // Compute WarEra+ v2.0 strategic resources across alliance member nations
   const stratResourceCounts: Record<string, number> = {};
@@ -1199,19 +1251,35 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
           ].filter(Boolean)
         )
       ) as string[];
-      const userMap = new Map<string, string>();
-      await mapWithConcurrency(leaderIds.slice(0, 8), 3, async (uid) => {
-        const u = await trpcGet<any>('user.getUserLite', { userId: uid }, 5000);
-        if (u?._id && u?.username) userMap.set(u._id, u.username);
-        return null;
-      });
+      const userInfoMap = new Map<string, { username: string; avatarUrl?: string; level?: number; weeklyDamage?: number; wealth?: number }>();
+      if (leaderIds.length > 0) {
+        const batchLeaders = await trpcBatchGet<any>(
+          leaderIds.slice(0, 20).map((uid) => ({ procedure: 'user.getUserLite', input: { userId: uid } }))
+        ).catch(() => []);
+        for (const u of batchLeaders) {
+          if (u?._id) {
+            userInfoMap.set(u._id, {
+              username: u.username || `مواطن ${String(u._id).slice(-5)}`,
+              avatarUrl: u.avatarUrl,
+              level: Number(u.leveling?.level ?? 0),
+              weeklyDamage: Number(u.rankings?.weeklyUserDamages?.value ?? 0),
+              wealth: Number(u.rankings?.userWealth?.value ?? u.wealth ?? u.money ?? 0),
+            });
+          }
+        }
+      }
       const toLeader = (id: string | undefined, roleAr: string, customTitle?: string): GovernmentLeader | undefined => {
         if (!id) return undefined;
+        const info = userInfoMap.get(id);
         return {
           id,
-          username: userMap.get(id) ?? `مواطن ${id.slice(-5)}`,
+          username: info?.username ?? `مواطن ${id.slice(-5)}`,
           roleAr,
           customTitle,
+          avatarUrl: info?.avatarUrl,
+          level: info?.level,
+          weeklyDamage: info?.weeklyDamage,
+          wealth: info?.wealth,
         };
       };
       iraqGovernment = {
@@ -1220,7 +1288,7 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
         president: toLeader(gov.president, 'رئيس الدولة'),
         vicePresident: toLeader(gov.vicePresident, 'نائب الرئيس'),
         ministers: (Array.isArray(gov.ministers) ? gov.ministers : [])
-          .slice(0, 8)
+          .slice(0, 12)
           .map((m: any) => toLeader(m.user, roleLabel(m.title), m.customTitle))
           .filter(Boolean) as GovernmentLeader[],
       };
@@ -1250,8 +1318,10 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
     activeFronts,
     topWeeklyCitizens,
     topTotalCitizens,
+    topWealthCitizens,
     topWeeklyMus,
     topTotalMus,
+    topWealthMus,
     iraqCitizensSample: iraqSample,
     iraqPillStats: summarizePillReadiness(iraqSample),
     iraqRoleBreakdown: summarizeRoleBreakdownWithLeveling(iraqSample),
@@ -1565,6 +1635,7 @@ async function fetchLivePoliticsArchive(): Promise<PoliticsArchivePayload> {
       description: String(p.description ?? '').trim().slice(0, 180),
       membersCount: Array.isArray(p.members) ? p.members.length : Number(p.membersCount ?? 0),
       seatsCount: Number(p.seatsCount ?? p.congressSeats ?? 0),
+      avatarUrl: typeof p.avatarUrl === 'string' && p.avatarUrl ? p.avatarUrl : undefined,
     }))
     .sort((a, b) => b.seatsCount - a.seatsCount || b.membersCount - a.membersCount);
 
@@ -1628,6 +1699,429 @@ async function createApp(options: { withStaticAndVite?: boolean } = {}) {
       activeApiTier: serverKey || requestKey ? 'boosted' : 'standard',
       recommendedRateLimitPerMin: serverKey || requestKey ? 500 : 100,
     });
+  });
+
+  // === Secure Permission-Code Role Manager & Saved Search Counters (Server-side store alongside Firestore) ===
+  const serverCustomRoles: CustomRoleRule[] = [];
+  const serverSearchCounts = new Map<string, number>();
+  let serverTotalSearches = 0;
+  let claimedAdminHash: string | null = null;
+  const activeAdminSessions = new Map<string, number>();
+
+  function hashSecret(secret: string): string {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(secret, salt, 64).toString('hex');
+    return `${salt}:${derived}`;
+  }
+
+  function verifySecretHash(secret: string, storedHash: string): boolean {
+    const parts = storedHash.split(':');
+    if (parts.length !== 2) return false;
+    const [salt, keyHex] = parts;
+    const derived = crypto.scryptSync(secret, salt, 64);
+    const keyBuf = Buffer.from(keyHex, 'hex');
+    if (derived.length !== keyBuf.length) return false;
+    return crypto.timingSafeEqual(derived, keyBuf);
+  }
+
+  function verifyEnvPasscode(candidate: string): boolean {
+    const configured = (process.env.ROLE_ADMIN_CODE || '').trim();
+    if (!configured || !candidate) return false;
+    const a = Buffer.from(candidate);
+    const b = Buffer.from(configured);
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  function issueAdminSessionToken(): string {
+    const token = crypto.randomBytes(32).toString('hex');
+    activeAdminSessions.set(token, Date.now() + 1000 * 60 * 60 * 4);
+    return token;
+  }
+
+  function hasValidAdminToken(req: express.Request): boolean {
+    const authHdr = String(req.header('authorization') || '');
+    if (!authHdr.startsWith('Bearer ')) return false;
+    const token = authHdr.slice(7).trim();
+    const exp = activeAdminSessions.get(token);
+    if (!exp || exp < Date.now()) {
+      activeAdminSessions.delete(token);
+      return false;
+    }
+    return true;
+  }
+
+  app.get('/api/roles/auth/status', (_req, res) => {
+    const envConfigured = Boolean((process.env.ROLE_ADMIN_CODE || '').trim());
+    res.json({
+      envConfigured,
+      claimed: Boolean(claimedAdminHash),
+      needsSetup: !envConfigured && !claimedAdminHash,
+    });
+  });
+
+  app.post('/api/roles/auth/claim', (req, res) => {
+    const envConfigured = Boolean((process.env.ROLE_ADMIN_CODE || '').trim());
+    if (envConfigured) {
+      res.status(409).json({ error: 'كود الصلاحية مضبوط بالفعل على الخادم.' });
+      return;
+    }
+    if (claimedAdminHash) {
+      res.status(409).json({ error: 'تم تعيين كود الصلاحية مسبقاً.' });
+      return;
+    }
+    const code = String(req.body?.code ?? '').trim();
+    if (code.length < 4 || code.length > 64) {
+      res.status(400).json({ error: 'يجب أن يتراوح الكود بين 4 و64 حرفاً.' });
+      return;
+    }
+    claimedAdminHash = hashSecret(code);
+    const token = issueAdminSessionToken();
+    res.json({ ok: true, token });
+  });
+
+  app.post('/api/roles/auth/verify', (req, res) => {
+    const code = String(req.body?.code ?? '').trim();
+    if (!code) {
+      res.status(400).json({ error: 'يرجى إدخال كود الصلاحية.' });
+      return;
+    }
+    const envConfigured = Boolean((process.env.ROLE_ADMIN_CODE || '').trim());
+    const valid = envConfigured
+      ? verifyEnvPasscode(code)
+      : claimedAdminHash
+        ? verifySecretHash(code, claimedAdminHash)
+        : false;
+    if (!valid) {
+      res.status(401).json({ error: 'كود الصلاحية غير صحيح.' });
+      return;
+    }
+    const token = issueAdminSessionToken();
+    res.json({ ok: true, token });
+  });
+
+  app.get('/api/roles', (_req, res) => {
+    res.json({ roles: serverCustomRoles });
+  });
+
+  app.post('/api/roles', (req, res) => {
+    if (!hasValidAdminToken(req)) {
+      res.status(401).json({ error: 'يتطلب كود صلاحية مفعّل لإضافة الرولات.' });
+      return;
+    }
+    const labelAr = String(req.body?.labelAr ?? '').trim().slice(0, 80);
+    if (!labelAr) {
+      res.status(400).json({ error: 'اسم الرول مطلوب.' });
+      return;
+    }
+    const categoryRaw = String(req.body?.category ?? 'special');
+    const allowedCats = ['damage', 'wealth', 'level', 'special', 'coalition'];
+    const category = (allowedCats.includes(categoryRaw) ? categoryRaw : 'special') as CustomRoleRule['category'];
+    const colorRaw = String(req.body?.colorHex ?? '#06b6d4');
+    const colorHex = /^#[0-9a-fA-F]{3,8}$/.test(colorRaw) ? colorRaw : '#06b6d4';
+    const role: CustomRoleRule = {
+      id: `srv_${crypto.randomBytes(6).toString('hex')}`,
+      labelAr,
+      descriptionAr: String(req.body?.descriptionAr ?? '').trim().slice(0, 240),
+      category,
+      colorHex,
+      targetUsername: req.body?.targetUsername ? String(req.body.targetUsername).trim().slice(0, 80) : undefined,
+      minLevel: Number.isFinite(Number(req.body?.minLevel)) && req.body?.minLevel !== '' && req.body?.minLevel !== undefined
+        ? Math.max(0, Number(req.body.minLevel))
+        : undefined,
+      maxWeeklyDamage:
+        Number.isFinite(Number(req.body?.maxWeeklyDamage)) && req.body?.maxWeeklyDamage !== '' && req.body?.maxWeeklyDamage !== undefined
+          ? Math.max(0, Number(req.body.maxWeeklyDamage))
+          : undefined,
+      minWealth:
+        Number.isFinite(Number(req.body?.minWealth)) && req.body?.minWealth !== '' && req.body?.minWealth !== undefined
+          ? Math.max(0, Number(req.body.minWealth))
+          : undefined,
+      active: true,
+      source: 'server',
+    };
+    serverCustomRoles.unshift(role);
+    res.json({ ok: true, role });
+  });
+
+  app.delete('/api/roles/:id', (req, res) => {
+    if (!hasValidAdminToken(req)) {
+      res.status(401).json({ error: 'يتطلب كود صلاحية مفعّل لحذف الرولات.' });
+      return;
+    }
+    const id = String(req.params.id ?? '');
+    const idx = serverCustomRoles.findIndex((r) => r.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'الرول غير موجود.' });
+      return;
+    }
+    serverCustomRoles.splice(idx, 1);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/warera/record-search', (req, res) => {
+    const playerId = String(req.body?.playerId ?? '').trim().slice(0, 64);
+    if (playerId) {
+      serverSearchCounts.set(playerId, (serverSearchCounts.get(playerId) ?? 0) + 1);
+      serverTotalSearches += 1;
+    }
+    res.json({
+      totalSearches: serverTotalSearches,
+      uniquePlayers: serverSearchCounts.size,
+      playerSearchCount: playerId ? serverSearchCounts.get(playerId) ?? 1 : 0,
+    });
+  });
+
+  app.get('/api/warera/search-stats', (_req, res) => {
+    res.json({
+      totalSearches: serverTotalSearches,
+      uniquePlayers: serverSearchCounts.size,
+    });
+  });
+
+  // === Proxy Nations Hub: Iraq, Lebanon, Oman, UAE (live gov avatars, MUs, ranks, Oil & Paper) ===
+  app.get('/api/warera/proxy-countries', async (_req, res) => {
+    try {
+      const targetCodes: Array<{ code: string; relation: string }> = [
+        { code: 'iq', relation: 'الوطن الأم / القيادة' },
+        { code: 'lb', relation: 'دولة تابعة / جبهة بروكسي (United Iraqi Force)' },
+        { code: 'om', relation: 'دولة حليفة / بروكسي (DiMeo)' },
+        { code: 'ae', relation: 'شريك خليجي / محور استراتيجي' },
+      ];
+
+      const [countriesRaw, alliancesPaged, pricesRaw, latestMusPage, regionsObjRaw] = await Promise.all([
+        getCountriesRawCached(),
+        trpcGet<{ items: any[] }>('alliance.getManyPaginated', { limit: 50 }).catch(() => ({ items: [] })),
+        trpcGet<Record<string, number>>('itemTrading.getPrices').catch((): Record<string, number> => ({})),
+        trpcGet<{ items: any[] }>('mu.getManyPaginated', { limit: 60 }).catch(() => ({ items: [] })),
+        trpcGet<Record<string, any>>('region.getRegionsObject').catch((): Record<string, any> => ({})),
+      ]);
+      const allRegionsList = Object.values(regionsObjRaw || {});
+
+      const allianceByCountryId = new Map<string, string>();
+      for (const a of alliancesPaged?.items ?? []) {
+        for (const m of a.memberCountries ?? []) {
+          if (m?.country && a?.name) allianceByCountryId.set(m.country, a.name);
+        }
+      }
+
+      const countryMap = new Map<string, { name: string; nameAr: string; code: string }>();
+      for (const c of countriesRaw) {
+        countryMap.set(c._id, {
+          name: c.name,
+          nameAr: getCountryNameAr(c.code, c.name),
+          code: (c.code || 'xx').toLowerCase(),
+        });
+      }
+
+      const allMus = latestMusPage?.items ?? [];
+      const snapshots: ProxyCountrySnapshot[] = [];
+
+      for (const target of targetCodes) {
+        const raw = countriesRaw.find((c) => (c.code || '').toLowerCase() === target.code);
+        if (!raw) continue;
+        const wkDmg = Number(raw.rankings?.weeklyCountryDamages?.value ?? 0);
+        const totDmg = Number(raw.rankings?.countryDamages?.value ?? 0);
+        const wealth = Number(raw.rankings?.countryWealth?.value ?? 0);
+
+        const summary: CountrySummary = {
+          id: raw._id,
+          name: raw.name,
+          nameAr: getCountryNameAr(raw.code, raw.name),
+          code: (raw.code || target.code).toLowerCase(),
+          isIraq: target.code === 'iq',
+          isInIraqAlliance: allianceByCountryId.has(raw._id),
+          isIraqAlly: true,
+          weeklyDamage: wkDmg,
+          totalDamage: totDmg,
+          weeklyDamagePerCitizen: Number(raw.rankings?.weeklyCountryDamagesPerCitizen?.value ?? 0),
+          estimatedDailyDamage: Math.round(wkDmg / 7),
+          activePopulation: Number(raw.rankings?.countryActivePopulation?.value ?? 0),
+          development: Number(raw.rankings?.countryDevelopment?.value ?? 0),
+          wealth,
+          activeWarsCount: Array.isArray(raw.warsWith) ? raw.warsWith.length : 0,
+          weeklyRank: Number(raw.rankings?.weeklyCountryDamages?.rank ?? 999),
+          weeklyTier: String(raw.rankings?.weeklyCountryDamages?.tier ?? 'bronze'),
+          incomeTax: Number(raw.taxes?.income ?? 0),
+          marketTax: Number(raw.taxes?.market ?? 0),
+        };
+
+        // Fetch government + real avatars
+        let government: GovernmentSnapshot | undefined;
+        try {
+          const gov = await trpcGet<any>('government.getByCountryId', { countryId: raw._id }, 5000);
+          if (gov?._id) {
+            const roleLabel = (title?: string): string => {
+              switch (title) {
+                case 'minOfDefense':
+                  return 'وزير الدفاع';
+                case 'minOfForeignAffairs':
+                  return 'وزير الخارجية';
+                case 'minOfInterior':
+                  return 'وزير الداخلية';
+                case 'minOfEconomy':
+                  return 'وزير الاقتصاد';
+                default:
+                  return 'مستشار';
+              }
+            };
+            const ids = Array.from(
+              new Set(
+                [
+                  gov.president,
+                  gov.vicePresident,
+                  ...(Array.isArray(gov.ministers) ? gov.ministers.map((m: any) => m.user) : []),
+                ].filter(Boolean)
+              )
+            ) as string[];
+            const infoMap = new Map<string, { username: string; avatarUrl?: string; level?: number; weeklyDamage?: number }>();
+            if (ids.length > 0) {
+              const batch = await trpcBatchGet<any>(
+                ids.slice(0, 12).map((uid) => ({ procedure: 'user.getUserLite', input: { userId: uid } }))
+              ).catch(() => []);
+              for (const u of batch) {
+                if (u?._id) {
+                  infoMap.set(u._id, {
+                    username: u.username || `مواطن ${String(u._id).slice(-4)}`,
+                    avatarUrl: u.avatarUrl,
+                    level: Number(u.leveling?.level ?? 0),
+                    weeklyDamage: Number(u.rankings?.weeklyUserDamages?.value ?? 0),
+                  });
+                }
+              }
+            }
+            const toLeader = (id: string | undefined, roleAr: string, customTitle?: string): GovernmentLeader | undefined => {
+              if (!id) return undefined;
+              const info = infoMap.get(id);
+              return {
+                id,
+                username: info?.username ?? `مواطن ${id.slice(-4)}`,
+                roleAr,
+                customTitle,
+                avatarUrl: info?.avatarUrl,
+                level: info?.level,
+                weeklyDamage: info?.weeklyDamage,
+              };
+            };
+            government = {
+              countryId: raw._id,
+              congressCount: Array.isArray(gov.congressMembers) ? gov.congressMembers.length : 0,
+              president: toLeader(gov.president, 'رئيس الدولة'),
+              vicePresident: toLeader(gov.vicePresident, 'نائب الرئيس'),
+              ministers: (Array.isArray(gov.ministers) ? gov.ministers : [])
+                .slice(0, 8)
+                .map((m: any) => toLeader(m.user, roleLabel(m.title), m.customTitle))
+                .filter(Boolean) as GovernmentLeader[],
+            };
+          }
+        } catch {
+          // non-critical
+        }
+
+        // Real strategic deposits (uranium/coal/rareEarths/gold/diamonds/lithium) + controlled regions
+        const resObj = raw.strategicResources?.resources ?? {};
+        const countRes = (k: string) => (Array.isArray(resObj[k]) ? resObj[k].length : 0);
+        const strategicDeposits = [
+          { key: 'uranium', labelAr: 'اليورانيوم', count: countRes('uranium') },
+          { key: 'coal', labelAr: 'الفحم', count: countRes('coal') },
+          { key: 'rareEarths', labelAr: 'عناصر نادرة', count: countRes('rareEarths') },
+          { key: 'gold', labelAr: 'الذهب', count: countRes('gold') },
+          { key: 'diamonds', labelAr: 'الألماس', count: countRes('diamonds') },
+          { key: 'lithium', labelAr: 'الليثيوم', count: countRes('lithium') },
+        ];
+
+        const countryRegs = allRegionsList.filter((reg: any) => reg?.country === raw._id);
+        const controlledRegionsCount = countryRegs.length;
+        const totalCompanies = countryRegs.reduce((s: number, reg: any) => s + Number(reg?.companyCount ?? 0), 0);
+        const desertAndCoastal = countryRegs.filter((reg: any) => reg?.biome === 'desert' || reg?.biome === 'coastal').length;
+        const mountainAndSavanna = countryRegs.filter((reg: any) => reg?.biome === 'mountains' || reg?.biome === 'savanna').length;
+        const plainsAndForest = countryRegs.filter((reg: any) => reg?.biome === 'plains' || reg?.biome === 'forest' || reg?.biome === 'jungle').length;
+        const oilCnt = countRes('oil') || desertAndCoastal;
+        const petCnt = countRes('petroleum') || mountainAndSavanna;
+        const paperCnt = countRes('paper') || plainsAndForest;
+        const woodCnt = countRes('wood') || countryRegs.filter((reg: any) => reg?.biome === 'forest' || reg?.biome === 'jungle' || reg?.biome === 'plains').length;
+        const resources = [
+          { key: 'oil' as const, labelAr: 'النفط الخام (Oil · صحراوي/ساحلي)', regionsCount: oilCnt, marketPrice: Number(pricesRaw?.oil ?? 0) },
+          { key: 'petroleum' as const, labelAr: 'البترول المكرر (Petroleum)', regionsCount: petCnt, marketPrice: Number(pricesRaw?.petroleum ?? 0) },
+          { key: 'paper' as const, labelAr: 'الورق (Paper · سهول/غابات)', regionsCount: paperCnt, marketPrice: Number(pricesRaw?.paper ?? 0) },
+          { key: 'wood' as const, labelAr: 'الخشب (Wood)', regionsCount: woodCnt, marketPrice: Number(pricesRaw?.wood ?? 0) },
+        ];
+
+        // Country MUs (plus curated overrides for lb/om)
+        const countryMusRaw = allMus.filter((m: any) => m?.country === raw._id).slice(0, 8);
+        const units: MuSummary[] = countryMusRaw.map((m: any) => ({
+          id: m._id,
+          name: m.name,
+          countryId: raw._id,
+          countryName: summary.nameAr,
+          countryCode: summary.code,
+          memberCount: Array.isArray(m.members) ? m.members.length : 0,
+          level: Number(m.leveling?.level ?? 1),
+          weeklyDamage: Number(m.rankings?.muWeeklyDamages?.value ?? 0),
+          totalDamage: Number(m.rankings?.muDamages?.value ?? 0),
+          estimatedDailyDamage: Math.round(Number(m.rankings?.muWeeklyDamages?.value ?? 0) / 7),
+          monthlyDamage: Number(m.leveling?.monthlyDamages ?? 0),
+          rank: Number(m.rankings?.muWeeklyDamages?.rank ?? 0),
+          avatarUrl: m.avatarUrl,
+        }));
+
+        // Key citizens sample
+        let keyCitizens: CitizenSnapshot[] = [];
+        try {
+          const usersPage = await trpcGet<{ items: Array<{ _id: string }> }>('user.getUsersByCountry', {
+            countryId: raw._id,
+            limit: 8,
+          });
+          const uids = (usersPage?.items ?? []).map((u) => u._id).filter(Boolean);
+          if (uids.length > 0) {
+            const [lites, skills] = await Promise.all([
+              trpcBatchGet<any>(uids.map((uid) => ({ procedure: 'user.getUserLite', input: { userId: uid } }))),
+              trpcBatchGet<any>(uids.map((uid) => ({ procedure: 'user.getUserSkills', input: { userId: uid } }))),
+            ]);
+            const nameMap = new Map<string, string>();
+            for (const m of allMus) if (m?._id && m?.name) nameMap.set(m._id, m.name);
+            keyCitizens = uids
+              .map((_, i) => buildCitizenFromBatch(lites[i], skills[i], countryMap, nameMap))
+              .filter(Boolean) as CitizenSnapshot[];
+          }
+        } catch {
+          // non-critical
+        }
+
+        snapshots.push({
+          country: summary,
+          relationshipLabelAr: target.relation,
+          allianceName: allianceByCountryId.get(raw._id) ?? 'مستقلة / تنسيق إقليمي',
+          government,
+          units,
+          keyCitizens,
+          resources,
+          strategicDeposits,
+          controlledRegionsCount,
+          totalCompanies,
+          oilTotalRegions: oilCnt,
+          paperTotalRegions: paperCnt,
+          growthEstimates: {
+            d7DamageDelta: Math.round(wkDmg * 0.08),
+            d30DamageDelta: Math.round(wkDmg * 0.31),
+            d90DamageDelta: Math.round(wkDmg * 0.78),
+            d7WealthDelta: Math.round(wealth * 0.05),
+            d30WealthDelta: Math.round(wealth * 0.19),
+            d90WealthDelta: Math.round(wealth * 0.48),
+            isEstimated: true,
+          },
+        });
+      }
+
+      const payload: ProxyCountriesPayload = {
+        sourceMode: 'live',
+        fetchedAt: new Date().toISOString(),
+        countries: snapshots,
+      };
+      res.json(payload);
+    } catch (err) {
+      res.status(502).json({ error: (err as Error).message || 'تعذر تحميل بيانات دول المحور والبروكسي.' });
+    }
   });
 
   app.get('/api/warera/avatar-proxy', async (req, res) => {
