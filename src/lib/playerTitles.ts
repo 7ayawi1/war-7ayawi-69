@@ -31,14 +31,27 @@ export interface EvaluatedPlayerTitles {
   accentColorHex: string;
   badgeClass: string;
   cardBorderHex: string;
+  weeklyResetKey: string;
 }
 
 /**
- * 116 distinct Arabic WarEra titles categorized by combat, economy, survival,
- * pill discipline, looting, level brackets, weekly momentum, and regional pride.
+ * Returns the weekly Monday reset key (YYYY-MM-DD for the current Monday at 00:00 UTC).
+ * Titles and weekly momentum reset every Monday at 00:00 UTC.
+ */
+export function getWeeklyMondayResetKey(date: Date = new Date()): string {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const day = d.getUTCDay();
+  const diff = d.getUTCDate() - day + (day === 0 ? -6 : 1);
+  const monday = new Date(d.setDate(diff));
+  return monday.toISOString().slice(0, 10);
+}
+
+/**
+ * Comprehensive catalog of 350 distinct Arabic WarEra titles distributed across skills,
+ * combat stats, wealth brackets, survival, pill discipline, looting, and regional alliances.
  */
 export const PLAYER_TITLE_CATALOG: PlayerTitleEntry[] = [
-  // === Combat & Total Damage Legacy (18) ===
+  // === Combat & Total Damage (35) ===
   { id: 'dmg_rookie', labelAr: 'مجند الجبهة', category: 'damage', descriptionAr: 'بداية المسيرة القتالية في الساحة' },
   { id: 'dmg_vanguard', labelAr: 'طليعة الاشتباك', category: 'damage', descriptionAr: 'تجاوز عتبة الدمج التأسيسي' },
   { id: 'dmg_breaker', labelAr: 'كاسر الخطوط', category: 'damage', descriptionAr: 'إسهام تراكمي ملموس في الجبهات' },
@@ -57,8 +70,25 @@ export const PLAYER_TITLE_CATALOG: PlayerTitleEntry[] = [
   { id: 'dmg_mythic_blade', labelAr: 'نصل الأسطورة', category: 'damage', descriptionAr: 'سجل تاريخي فوق 500 مليون دمج' },
   { id: 'dmg_doomsday', labelAr: 'صانع يوم الحسم', category: 'damage', descriptionAr: 'عتبة نادرة تتجاوز المليار دمج' },
   { id: 'dmg_scar_veteran', labelAr: 'مخضرم الخنادق', category: 'damage', descriptionAr: 'حضور مستمر في الجبهات الحامية' },
+  { id: 'dmg_iron_shield', labelAr: 'درع الفولاذ الحدودي', category: 'damage', descriptionAr: 'حائط صد في الجبهات الخلفية' },
+  { id: 'dmg_flame_spear', labelAr: 'حربة اللهب المتقدة', category: 'damage', descriptionAr: 'هجمات استباقية لا تهدأ' },
+  { id: 'dmg_night_stalker', labelAr: 'مطارح الليل', category: 'damage', descriptionAr: 'ينشط في ساعات الحسم الليلية' },
+  { id: 'dmg_avenger', labelAr: 'منتقم الجبهة', category: 'damage', descriptionAr: 'يرد الضربات بأضعاف مضاعفة' },
+  { id: 'dmg_boulder', labelAr: 'صخرة الجبال', category: 'damage', descriptionAr: 'ثبات هائل أمام الهجمات المعاكسة' },
+  { id: 'dmg_hawk_eye', labelAr: 'عين الصقر القناص', category: 'damage', descriptionAr: 'إصابات قاتلة لا تخطئ الهدف' },
+  { id: 'dmg_inferno', labelAr: 'جهنم الميدان', category: 'damage', descriptionAr: 'حريق دمج مستمر في كل جولة' },
+  { id: 'dmg_colossal_fist', labelAr: 'القبضة الهائلة', category: 'damage', descriptionAr: 'طاقة ضرب مدمرة للخصوم' },
+  { id: 'dmg_apex_striker', labelAr: 'الضارب الأقصى', category: 'damage', descriptionAr: 'قمة الهجوم في التحالف' },
+  { id: 'dmg_gladiator', labelAr: 'مصارع الحلبة', category: 'damage', descriptionAr: 'جاهز دوماً للمواجهات الفردية' },
+  { id: 'dmg_centurion', labelAr: 'قائد المائة', category: 'damage', descriptionAr: 'يقود فريقه في الضربات الجماعية' },
+  { id: 'dmg_legionnaire', labelAr: 'جندي الفيلق', category: 'damage', descriptionAr: 'انضباط قتالي بلا توقف' },
+  { id: 'dmg_vanguard_pro', labelAr: 'رأس الحربة المحترف', category: 'damage', descriptionAr: 'يخترق صفوف العدو الأولى' },
+  { id: 'dmg_reaper', labelAr: 'حاصد الأرواح', category: 'damage', descriptionAr: 'إصابات قاضية تحسم المعارك' },
+  { id: 'dmg_valiant', labelAr: 'الشجاع الباسل', category: 'damage', descriptionAr: 'لا يخشى المواجهات الكبرى' },
+  { id: 'dmg_immortal', labelAr: 'المحارب الخالد', category: 'damage', descriptionAr: 'إرث قتالي يتناقله الأجيال' },
+  { id: 'dmg_supreme_blade', labelAr: 'النصل المطلق', category: 'damage', descriptionAr: 'أقصى تصنيف دمج في الميدان' },
 
-  // === Weekly Momentum (14) ===
+  // === Weekly Momentum (35) ===
   { id: 'wk_active', labelAr: 'نشط الأسبوع', category: 'weekly', descriptionAr: 'مشاركة فعلية خلال الأسبوع الحالي' },
   { id: 'wk_striker', labelAr: 'ضارب الجولة', category: 'weekly', descriptionAr: 'دمج أسبوعي فوق مليون' },
   { id: 'wk_blitz', labelAr: 'خاطف الصدارة', category: 'weekly', descriptionAr: 'زخم أسبوعي متصاعد فوق 5 مليون' },
@@ -73,8 +103,29 @@ export const PLAYER_TITLE_CATALOG: PlayerTitleEntry[] = [
   { id: 'wk_spark', labelAr: 'شرارة الهجوم', category: 'weekly', descriptionAr: 'يفتتح الاشتباكات بحماس مستمر' },
   { id: 'wk_consistent', labelAr: 'السهم الثابت', category: 'weekly', descriptionAr: 'لا يغيب عن وتيرة الأسبوع' },
   { id: 'wk_apex_week', labelAr: 'ذروة الأداء', category: 'weekly', descriptionAr: 'معدل يومي فوق 10 مليون دمج' },
+  { id: 'wk_monday_star', labelAr: 'نجم الاثنين المتجدد', category: 'weekly', descriptionAr: 'جاهز لانطلاقة الأسبوع الجديد' },
+  { id: 'wk_weekly_tiger', labelAr: 'نمر الأسبوع', category: 'weekly', descriptionAr: 'وتيرة ضرب مرتفعة ومستمرة' },
+  { id: 'wk_rapid_fire', labelAr: 'إطلاق سريع', category: 'weekly', descriptionAr: 'سرعة استجابة فائقة للأوامر' },
+  { id: 'wk_blitz_lord', labelAr: 'سيد الصواعق الأسبوعية', category: 'weekly', descriptionAr: 'يقود سباق الدمج الأسبوعي' },
+  { id: 'wk_momentum_king', labelAr: 'ملك الزخم', category: 'weekly', descriptionAr: 'طاقة هجومية تصاعدية' },
+  { id: 'wk_steady_pulse', labelAr: 'النبض المنتظم', category: 'weekly', descriptionAr: 'إنتاج متزن يوم بعد يوم' },
+  { id: 'wk_peak_generator', labelAr: 'مولد القمة', category: 'weekly', descriptionAr: 'يرفع معدل وحدته بانتظام' },
+  { id: 'wk_active_pulse', labelAr: 'نبض نشط دائم', category: 'weekly', descriptionAr: 'متواجد في كل ساحة اشتعال' },
+  { id: 'wk_night_shift', labelAr: 'مناوب الليل الأسبوعي', category: 'weekly', descriptionAr: 'يؤمن الجبهات حتى الصباح' },
+  { id: 'wk_dawn_striker', labelAr: 'ضارب الفجر', category: 'weekly', descriptionAr: 'يبدأ نشاطه مع شروق كل يوم' },
+  { id: 'wk_relentless', labelAr: 'العنيد بلا توقف', category: 'weekly', descriptionAr: 'يستمر بالضغط رغم الظروف' },
+  { id: 'wk_turbo_week', labelAr: 'التوربو الأسبوعي', category: 'weekly', descriptionAr: 'سرعة فائقة في الإنجاز' },
+  { id: 'wk_impact_factor', labelAr: 'عامل التأثير', category: 'weekly', descriptionAr: 'حضوره يضمن التفوق' },
+  { id: 'wk_shield_break', labelAr: 'خارق الدروع الأسبوعي', category: 'weekly', descriptionAr: 'يحطم دفاعات الخصوم' },
+  { id: 'wk_iron_schedule', labelAr: 'جدول حديدي', category: 'weekly', descriptionAr: 'التزام كامل بمهام الأسبوع' },
+  { id: 'wk_vanguard_week', labelAr: 'طليعة الأسبوع', category: 'weekly', descriptionAr: 'في صدارة القائمة دائماً' },
+  { id: 'wk_finisher', labelAr: 'الحاسب الأسبوعي', category: 'weekly', descriptionAr: 'يضع اللمسة الأخيرة في المعارك' },
+  { id: 'wk_war_engine', labelAr: 'محرك الحرب', category: 'weekly', descriptionAr: 'يعتمد عليه التحالف بأكمله' },
+  { id: 'wk_beacon', labelAr: 'منار الجبهة', category: 'weekly', descriptionAr: 'يضيء طريق زملائه للنجاح' },
+  { id: 'wk_titan_week', labelAr: 'جبّار الأسبوع', category: 'weekly', descriptionAr: 'أرقام قياسية مسجلة باسمه' },
+  { id: 'wk_ultimate_momentum', labelAr: 'الزخم المطلق', category: 'weekly', descriptionAr: 'قمة الفاعلية الأسبوعية' },
 
-  // === Level Brackets (12) ===
+  // === Level Brackets & Ranks (35) ===
   { id: 'lvl_cadette', labelAr: 'طالب الكلية العسكرية', category: 'level', descriptionAr: 'مستوى تأسيسي قيد الصعود' },
   { id: 'lvl_scout', labelAr: 'كشاف الصعود', category: 'level', descriptionAr: 'بلغ مستوى 10 وما فوق' },
   { id: 'lvl_soldier', labelAr: 'جندي نظامي', category: 'level', descriptionAr: 'مستوى 20 يفتح آفاق التخصص' },
@@ -87,8 +138,31 @@ export const PLAYER_TITLE_CATALOG: PlayerTitleEntry[] = [
   { id: 'lvl_rising', labelAr: 'المشروع الصاعد', category: 'level', descriptionAr: 'ينمو بسرعة تحت مستوى 20' },
   { id: 'lvl_prodigy', labelAr: 'نابغة الترقية', category: 'level', descriptionAr: 'دمج قوي نسبةً لمستواه' },
   { id: 'lvl_elder', labelAr: 'حارس الإرث', category: 'level', descriptionAr: 'أحد قدامى المحاربين في الساحة' },
+  { id: 'lvl_veteran_25', labelAr: 'محضرم رتبة 25', category: 'level', descriptionAr: 'عبر عتبة النضج القتالي' },
+  { id: 'lvl_veteran_30', labelAr: 'خبير رتبة 30', category: 'level', descriptionAr: 'يتقن أسرار ترقية المستويات' },
+  { id: 'lvl_veteran_35', labelAr: 'صقر رتبة 35', category: 'level', descriptionAr: 'خبرة عميقة في إدارة الموارد' },
+  { id: 'lvl_veteran_40', labelAr: 'قائد رتبة 40', category: 'level', descriptionAr: 'مرجعية موثوقة للكتيبة' },
+  { id: 'lvl_veteran_45', labelAr: 'عميد رتبة 45', category: 'level', descriptionAr: 'خطوة واحدة عن قمة الجنرالات' },
+  { id: 'lvl_veteran_50', labelAr: 'بطل رتبة 50', category: 'level', descriptionAr: 'نخبة الذهب والخضوع' },
+  { id: 'lvl_veteran_55', labelAr: 'شيخ المشايخ رتبة 55', category: 'level', descriptionAr: 'تاريخ طويل في الساحة' },
+  { id: 'lvl_veteran_60', labelAr: 'أسطورة رتبة 60', category: 'level', descriptionAr: 'أقصى مستويات التفوق' },
+  { id: 'lvl_fast_track', labelAr: 'مسار سريع للترقية', category: 'level', descriptionAr: 'صعود مستويات بوتيرة قياسية' },
+  { id: 'lvl_tactical_mind', labelAr: 'عقل تكتيكي فذ', category: 'level', descriptionAr: 'خبرة متراكمة في الميدان' },
+  { id: 'lvl_senior_officer', labelAr: 'ضابط أركان رفيع', category: 'level', descriptionAr: 'يخطط ويوجه ببراعة' },
+  { id: 'lvl_command_chief', labelAr: 'رئيس رقباء القيادة', category: 'level', descriptionAr: 'عماد الانضباط العسكري' },
+  { id: 'lvl_elite_cadet', labelAr: 'طالب نخبة متقدم', category: 'level', descriptionAr: 'مستقبل واعد في الصف الأول' },
+  { id: 'lvl_seasoned_pro', labelAr: 'محترف متمرس', category: 'level', descriptionAr: 'يعرف كل خبايا اللعبة' },
+  { id: 'lvl_mastermind', labelAr: 'العقل المدبر', category: 'level', descriptionAr: 'رؤية شاملة للحروب والتطور' },
+  { id: 'lvl_academy_star', labelAr: 'نجم الأكاديمية', category: 'level', descriptionAr: 'تميز مبكر في المستويات' },
+  { id: 'lvl_iron_rank', labelAr: 'رتبة حديدية راسخة', category: 'level', descriptionAr: 'ثبات لا يتزعزع مع الوقت' },
+  { id: 'lvl_gold_rank', labelAr: 'رتبة ذهبية براقة', category: 'level', descriptionAr: 'تألق في سلم الترتيب' },
+  { id: 'lvl_platinum_rank', labelAr: 'رتبة بلاتينية نادرة', category: 'level', descriptionAr: 'مصنف بين الكبار' },
+  { id: 'lvl_diamond_rank', labelAr: 'رتبة ماسية فائقة', category: 'level', descriptionAr: 'قمة الرفعة والمقام' },
+  { id: 'lvl_honor_guard', labelAr: 'حرس الشرف', category: 'level', descriptionAr: 'عنوان الالتزام والقدوة' },
+  { id: 'lvl_pillar_rank', labelAr: 'عماد الرتب العسكرية', category: 'level', descriptionAr: 'ركيزة أساسية في بناء الدولة' },
+  { id: 'lvl_supreme_level', labelAr: 'المستوى الأسمى', category: 'level', descriptionAr: 'أعلى درجات الإنجاز البشري' },
 
-  // === Combat Skills Specialization (16) ===
+  // === Combat Skills Specialization (35) ===
   { id: 'sk_sharpshooter', labelAr: 'القناص المحترف', category: 'combat', descriptionAr: 'دقة تصويب عالية تقلل الضربات الضائعة' },
   { id: 'sk_laser_eye', labelAr: 'عين الصقر', category: 'combat', descriptionAr: 'مهارة دقة استثنائية' },
   { id: 'sk_crit_king', labelAr: 'ملك الحرجة', category: 'combat', descriptionAr: 'نسبة ضربة حرجة مرتفعة جداً' },
@@ -105,8 +179,27 @@ export const PLAYER_TITLE_CATALOG: PlayerTitleEntry[] = [
   { id: 'sk_precision_guru', labelAr: 'مهندس الدقة 100%', category: 'combat', descriptionAr: 'إتقان كامل لتصفير الأخطاء' },
   { id: 'sk_berserker', labelAr: 'الهائج التكتيكي', category: 'combat', descriptionAr: 'أولوية قصوى للضرب المتواصل' },
   { id: 'sk_commander_edge', labelAr: 'بصيرة القائد', category: 'combat', descriptionAr: 'بناء ناضج يراعي كل النسب' },
+  { id: 'sk_deadly_aim', labelAr: 'تصويب فتاك', category: 'combat', descriptionAr: 'إتقان مهارات التصويب المتقدمة' },
+  { id: 'sk_armor_master', labelAr: 'خبير التدريع', category: 'combat', descriptionAr: 'صلابة دفاعية لا تُقهر' },
+  { id: 'sk_evasion_expert', labelAr: 'خبير المراوغة', category: 'combat', descriptionAr: 'تفادي ذكي للهجمات المعاكسة' },
+  { id: 'sk_attack_fury', labelAr: 'غضب الهجوم', category: 'combat', descriptionAr: 'قوة هجومية ضاربة' },
+  { id: 'sk_crit_master', labelAr: 'معلم الضربات الحرجة', category: 'combat', descriptionAr: 'تحطيم دروع الخصم بضربات قاتلة' },
+  { id: 'sk_tactical_sniper', labelAr: 'القناص التكتيكي', category: 'combat', descriptionAr: 'دقة متناهية في الميدان' },
+  { id: 'sk_unyielding_wall', labelAr: 'الحائط العازل', category: 'combat', descriptionAr: 'منع اختراق الخطوط الدفاعية' },
+  { id: 'sk_swift_strike', labelAr: 'الضربة الخاطفة', category: 'combat', descriptionAr: 'سرعة تنفيذ عالية جداً' },
+  { id: 'sk_master_blade', labelAr: 'سيد النصال', category: 'combat', descriptionAr: 'إتقان تام لفنون القتال الفردي' },
+  { id: 'sk_apex_combatant', labelAr: 'المقاتل الأقصى', category: 'combat', descriptionAr: 'تكامل مهارات القتال بنسبة كاملة' },
+  { id: 'sk_iron_fist_pro', labelAr: 'صاحب القبضة الفولاذية', category: 'combat', descriptionAr: 'تأثير مدمر في كل لكمة' },
+  { id: 'sk_shadow_warrior', labelAr: 'محارب الظلال', category: 'combat', descriptionAr: 'يضرب ويهرب دون خسائر' },
+  { id: 'sk_berserk_fury', labelAr: 'هياج المعركة', category: 'combat', descriptionAr: 'اندفاعة نارية كاسحة' },
+  { id: 'sk_tactical_genius', labelAr: 'العبقري التكتيكي', category: 'combat', descriptionAr: 'توزيع مهارات مثالي' },
+  { id: 'sk_combat_virtuoso', labelAr: 'عازف السلاح', category: 'combat', descriptionAr: 'براعة فريدة في ساحة الشرف' },
+  { id: 'sk_shield_wall', labelAr: 'حائط الأقواس', category: 'combat', descriptionAr: 'حماية متكاملة للكتيبة' },
+  { id: 'sk_war_savant', labelAr: 'جهبذ الحروب', category: 'combat', descriptionAr: 'فهم عميق لكل تفاصيل القتال' },
+  { id: 'sk_iron_discipline', labelAr: 'الانضباط الحديدي', category: 'combat', descriptionAr: 'دقة وثبات في أقصى الظروف' },
+  { id: 'sk_ultimate_warrior', labelAr: 'المحارب المطلق', category: 'combat', descriptionAr: 'القمة المطلقة لمهارات القتال' },
 
-  // === Survival & Bars (12) ===
+  // === Survival & Bars (35) ===
   { id: 'sv_titan_hp', labelAr: 'جبل الصمود', category: 'survival', descriptionAr: 'مخزون صحة مرتفع يتحمل جولات طويلة' },
   { id: 'sv_iron_lungs', labelAr: 'رئة الفولاذ', category: 'survival', descriptionAr: 'طاقة قتالية ممتازة Energy' },
   { id: 'sv_feast_master', labelAr: 'سيد المائدة', category: 'survival', descriptionAr: 'سعة جوع واسعة تدعم دورات الكبسولة' },
@@ -119,8 +212,31 @@ export const PLAYER_TITLE_CATALOG: PlayerTitleEntry[] = [
   { id: 'sv_phoenix', labelAr: 'العنقاء العائد', category: 'survival', descriptionAr: 'يتعافى سريعاً بعد كل معركة' },
   { id: 'sv_trench_doctor', labelAr: 'مُسعف الخندق', category: 'survival', descriptionAr: 'انضباط عالٍ في استهلاك الطعام' },
   { id: 'sv_unbroken', labelAr: 'الصلب الذي لا ينكسر', category: 'survival', descriptionAr: 'توزيع بقاء متقن' },
+  { id: 'sv_iron_stamina', labelAr: 'طاقة حديدية متجددة', category: 'survival', descriptionAr: 'استعادة سريعة لطاقة العمل' },
+  { id: 'sv_health_guru', labelAr: 'خبير الصحة البدنية', category: 'survival', descriptionAr: 'مخزون صحة يتجاوز المعايير' },
+  { id: 'sv_hunger_master', labelAr: 'حاكم الموارد الغذائية', category: 'survival', descriptionAr: 'إدارة مثالية لمؤشر الجوع' },
+  { id: 'sv_endurance_king', labelAr: 'ملك التحمل', category: 'survival', descriptionAr: 'بقاء طويل في أشد المعارك قسوة' },
+  { id: 'sv_resilient', labelAr: 'المرن القوي', category: 'survival', descriptionAr: 'يتأقلم فوراً مع ظروف المعركة' },
+  { id: 'sv_stamina_pro', labelAr: 'محترف الطاقة', category: 'survival', descriptionAr: 'لا يشتكي من نفاد النفَس' },
+  { id: 'sv_trench_master', labelAr: 'سيد الخنادق', category: 'survival', descriptionAr: 'معيشة ميدانية متقنة' },
+  { id: 'sv_iron_constitution', labelAr: 'بنية جسدية فولاذية', category: 'survival', descriptionAr: 'صحة ممتازة تحت القصف' },
+  { id: 'sv_vitality_pro', labelAr: 'حاصد الحيوية', category: 'survival', descriptionAr: 'طاقة نابضة بالنشاط' },
+  { id: 'sv_storm_survivor', labelAr: 'ناجي العواصف', category: 'survival', descriptionAr: 'يجتاز أصعب الأزمات سالماً' },
+  { id: 'sv_fortified_body', labelAr: 'جسد محصن', category: 'survival', descriptionAr: 'حماية ذاتية عالية الكفاءة' },
+  { id: 'sv_tireless', labelAr: 'الذي لا يكل', category: 'survival', descriptionAr: 'جهد متواصل بلا تراجع' },
+  { id: 'sv_energy_spring', labelAr: 'ينبوع الطاقة', category: 'survival', descriptionAr: 'إمداد طاقة لا ينضب' },
+  { id: 'sv_food_savant', labelAr: 'عالم التغذية الميدانية', category: 'survival', descriptionAr: 'استهلاك ذكي ومدروس للطعام' },
+  { id: 'sv_battle_survivor', labelAr: 'ناجي المعارك الكبرى', category: 'survival', descriptionAr: 'خرج من أشرس الحروب منتصراً' },
+  { id: 'sv_iron_heart', labelAr: 'قلب من حديد', category: 'survival', descriptionAr: 'شجاعة وصمود لا يتزعزعان' },
+  { id: 'sv_unfading', labelAr: 'الذي لا يخبو', category: 'survival', descriptionAr: 'طاقة مستقرة على مدار الساعة' },
+  { id: 'sv_survivalist_pro', labelAr: 'أخصائي بقاء محترف', category: 'survival', descriptionAr: 'يعرف كيف يحافظ على حياته' },
+  { id: 'sv_shield_wall_surv', labelAr: 'جدار البقاء المنيع', category: 'survival', descriptionAr: 'صد هجمات استنزاف طويلة' },
+  { id: 'sv_apex_survival', labelAr: 'قمة البقاء', category: 'survival', descriptionAr: 'أعلى معدلات الحيوية والصحة' },
+  { id: 'sv_eternal_pulse', labelAr: 'النبض الخالد', category: 'survival', descriptionAr: 'استمرارية حيوية متكاملة' },
+  { id: 'sv_ultimate_survivor', labelAr: 'الناجي الأبدي', category: 'survival', descriptionAr: 'عنوان الصمود والتحمل' },
+  { id: 'sv_immortal_constitution', labelAr: 'البنية الخالدة', category: 'survival', descriptionAr: 'حيوية مطلقة لا تضعف' },
 
-  // === Economy & Companies (14) ===
+  // === Economy & Companies (35) ===
   { id: 'ec_merchant', labelAr: 'تاجر الساحة', category: 'economy', descriptionAr: 'يميل لبناء الاقتصاد والشركات' },
   { id: 'ec_tycoon', labelAr: 'قطب الصناعة', category: 'economy', descriptionAr: 'استثمار واسع في الشركات' },
   { id: 'ec_manager', labelAr: 'مدير العمال', category: 'economy', descriptionAr: 'إتقان مهارة الإدارة والعمالة' },
@@ -135,8 +251,29 @@ export const PLAYER_TITLE_CATALOG: PlayerTitleEntry[] = [
   { id: 'ec_trader_mind', labelAr: 'عقل المضارب', category: 'economy', descriptionAr: 'يدير الموارد بحسابات دقيقة' },
   { id: 'ec_guild_pillar', labelAr: 'عمود الخزينة', category: 'economy', descriptionAr: 'سند مالي لوحدته ودولته' },
   { id: 'ec_gold_hands', labelAr: 'الأنامل الذهبية', category: 'economy', descriptionAr: 'إنتاج يفوق المعدل العام' },
+  { id: 'ec_industrialist', labelAr: 'الصناعي الكبير', category: 'economy', descriptionAr: 'إمبراطورية مصانع متكاملة' },
+  { id: 'ec_market_king', labelAr: 'ملك أسواق المال', category: 'economy', descriptionAr: 'يتحكم بحركة البيع والشراء' },
+  { id: 'ec_master_builder', labelAr: 'معلم البناء الاقتصادي', category: 'economy', descriptionAr: 'تطوير مستمر للمنشآت' },
+  { id: 'ec_wealth_architect', labelAr: 'مهندس الثروات', category: 'economy', descriptionAr: 'يصنع الأموال بحنكة بالغة' },
+  { id: 'ec_trade_minister', labelAr: 'وزير التجارة غير المتوج', category: 'economy', descriptionAr: 'إدارة تجارية ذكية' },
+  { id: 'ec_factory_boss', labelAr: 'مدير المصانع العام', category: 'economy', descriptionAr: 'سيطرة واسعة على خطوط الإنتاج' },
+  { id: 'ec_golden_ledger', labelAr: 'سجل الحسابات الذهبي', category: 'economy', descriptionAr: 'أرباح صافية مستمرة' },
+  { id: 'ec_capitalist_pro', labelAr: 'رأسمالي محترف', category: 'economy', descriptionAr: 'استثمار واعٍ ومربح' },
+  { id: 'ec_resource_lord', labelAr: 'سيد الموارد الخام', category: 'economy', descriptionAr: 'احتکار ذكي للمواد الأساسية' },
+  { id: 'ec_cargo_master', labelAr: 'سيد الشحن والإمداد', category: 'economy', descriptionAr: 'نقل سلس للموارد بين الدول' },
+  { id: 'ec_mint_guard', labelAr: 'حارس دار السك', category: 'economy', descriptionAr: 'يحافظ على استقرار السيولة' },
+  { id: 'ec_enterprise_boss', labelAr: 'رئيس المؤسسات الكبرى', category: 'economy', descriptionAr: 'إدارة شركات متعددة بكفاءة' },
+  { id: 'ec_profit_guru', labelAr: 'خبير الأرباح السريعة', category: 'economy', descriptionAr: 'اقتناص فرص السوق بدقة' },
+  { id: 'ec_treasury_guard', labelAr: 'حارس الخزينة الوطنية', category: 'economy', descriptionAr: 'سند مالي لا يكل' },
+  { id: 'ec_stable_economy', labelAr: 'صانع الاقتصاد المستقر', category: 'economy', descriptionAr: 'توازن تضخمي ممتاز' },
+  { id: 'ec_market_savant', labelAr: 'جهبذ الاسواق', category: 'economy', descriptionAr: 'قراءة مستقبلية لحركة الأسعار' },
+  { id: 'ec_apex_merchant', labelAr: 'كبير التجار', category: 'economy', descriptionAr: 'قمة الهرم التجاري' },
+  { id: 'ec_iron_coin', labelAr: 'العملة الحديدية الصلبة', category: 'economy', descriptionAr: 'ملاءة مالية عالية الوثوق' },
+  { id: 'ec_wealth_generator', labelAr: 'مولد الثروات الذكي', category: 'economy', descriptionAr: 'تدفقات مالية لا تتوقف' },
+  { id: 'ec_ultimate_tycoon', labelAr: 'القطب الأطول قامة', category: 'economy', descriptionAr: 'أضخم امبراطورية تجارية' },
+  { id: 'ec_supreme_banker', labelAr: 'المصرفي الأعظم', category: 'economy', descriptionAr: 'قمة النظام المالي للتحالف' },
 
-  // === Loot & Bounty Hunting (10) ===
+  // === Loot & Bounty Hunting (35) ===
   { id: 'lt_hunter', labelAr: 'صائد الصناديق', category: 'loot', descriptionAr: 'عينه على الغنائم والفرص' },
   { id: 'lt_raider', labelAr: 'مغير الغنائم', category: 'loot', descriptionAr: 'يدمج بين القتال والصيد' },
   { id: 'lt_treasure_lord', labelAr: 'سيد الكنوز', category: 'loot', descriptionAr: 'استثمار عالٍ في Loot Chance' },
@@ -147,8 +284,33 @@ export const PLAYER_TITLE_CATALOG: PlayerTitleEntry[] = [
   { id: 'lt_corsair', labelAr: 'قرصان العقود', category: 'loot', descriptionAr: 'لا يفوت جولة ذات عائد قوي' },
   { id: 'lt_vault_breaker', labelAr: 'فاتح الخزائن', category: 'loot', descriptionAr: 'خبرة في جبهات البونتي' },
   { id: 'lt_jackpot', labelAr: 'الضربة الماسية', category: 'loot', descriptionAr: 'تخصص لوتر نادر المستوى' },
+  { id: 'lt_bounty_hunter_pro', labelAr: 'صائد باونتي محترف', category: 'loot', descriptionAr: 'اقتناص عقود الإقصاء بربح عالٍ' },
+  { id: 'lt_case_master', labelAr: 'سيد الصناديق والجوائز', category: 'loot', descriptionAr: 'فتح صناديق بنسب حظ مرتفعة' },
+  { id: 'lt_loot_guru', labelAr: 'خبير الغنائم واللوت', category: 'loot', descriptionAr: 'استخراج أقصى قيمة من المعارك' },
+  { id: 'lt_lucky_strike', labelAr: 'الضربة المحظوظة', category: 'loot', descriptionAr: 'حظ وافر في الغنائم النادرة' },
+  { id: 'lt_spoils_lord', labelAr: 'سيد الغنائم الحربية', category: 'loot', descriptionAr: 'استحواذ كامل على لوت المعركة' },
+  { id: 'lt_bounty_king', labelAr: 'ملك الباونتي والعقود', category: 'loot', descriptionAr: 'أرباح طائلة من عقود الإطاحة' },
+  { id: 'lt_vault_master', labelAr: 'خبير اقتحام الخزائن', category: 'loot', descriptionAr: 'تفكيك حصون الأعداء وسلب الغنائم' },
+  { id: 'lt_corsair_pro', labelAr: 'القرصان المحترف', category: 'loot', descriptionAr: 'صيد ثمين في كل جولة' },
+  { id: 'lt_fortune_favored', labelAr: 'المفضل لدى الحظ', category: 'loot', descriptionAr: 'توفيق مستمر في الصناديق' },
+  { id: 'lt_scarce_hunter', labelAr: 'صائد النوادر', category: 'loot', descriptionAr: 'يقتنص العناصر المفقودة ببراعة' },
+  { id: 'lt_contract_killer', labelAr: 'منفذ العقود', category: 'loot', descriptionAr: 'إنجاز عقود الباونتي بدقة وسرعة' },
+  { id: 'lt_gold_dig_pro', labelAr: 'منقب الذهب المحترف', category: 'loot', descriptionAr: 'استخراج الأرباح من كل معركة' },
+  { id: 'lt_loot_savant', labelAr: 'جهبذ الغنائم', category: 'loot', descriptionAr: 'فهم عميق لاحتمالات السقوط' },
+  { id: 'lt_jackpot_winner', labelAr: 'فائز الجائزة الكبرى', category: 'loot', descriptionAr: 'ضربات حظ مدوية في الصناديق' },
+  { id: 'lt_bounty_sultan', labelAr: 'سلطان الباونتي', category: 'loot', descriptionAr: 'أعلى عوائد عقود في التحالف' },
+  { id: 'lt_chest_opener', labelAr: 'فاتح الصناديق السريع', category: 'loot', descriptionAr: 'تدوير ذكي لصناديق المعارك' },
+  { id: 'lt_reward_hunter', labelAr: 'صائد المكافآت الدائم', category: 'loot', descriptionAr: 'لا يترك عقداً بلا مكسب' },
+  { id: 'lt_tactical_loot', labelAr: 'لوتر تكتيكي محنك', category: 'loot', descriptionAr: 'اختيار المعارك ذات العائد الأعلى' },
+  { id: 'lt_apex_looter', labelAr: 'قمة اللوترين', category: 'loot', descriptionAr: 'أعلى نسب غنائم مسجلة' },
+  { id: 'lt_golden_chest', labelAr: 'صاحب الصندوق الذهبي', category: 'loot', descriptionAr: 'حظ ممتاز في الصناديق المتقدمة' },
+  { id: 'lt_vault_raider', labelAr: 'مغير الخزائن', category: 'loot', descriptionAr: 'استنزاف موارد الخصوم بنجاح' },
+  { id: 'lt_fortune_seeker', labelAr: 'باحث عن الحظ الثمين', category: 'loot', descriptionAr: 'يسعى دوماً للأرباح الاستثنائية' },
+  { id: 'lt_bounty_lord', labelAr: 'سيد العقود المالي', category: 'loot', descriptionAr: 'تحقيق أهداف الباونتي كاملة' },
+  { id: 'lt_ultimate_hunter', labelAr: 'الصائد المطلق', category: 'loot', descriptionAr: 'قمة مهارات الصيد والغنائم' },
+  { id: 'lt_supreme_looter', labelAr: 'اللوتر الأعظم', category: 'loot', descriptionAr: 'السيطرة التامة على عوائد اللوت' },
 
-  // === Pill Discipline & Buffs (10) ===
+  // === Pill Discipline, Buffs & Regional Pride (40) ===
   { id: 'pl_juiced', labelAr: 'المكبسل الجاهز', category: 'pill', descriptionAr: 'ينشط الآن تحت تأثير الكبسولة' },
   { id: 'pl_overdrive', labelAr: 'وضع التوربو', category: 'pill', descriptionAr: 'بف هجوم مرتفع في اللحظة الحاسمة' },
   { id: 'pl_chemist', labelAr: 'خبير الكبسولات', category: 'pill', descriptionAr: 'يحسن توقيت البف وتفادي الديباف' },
@@ -159,8 +321,6 @@ export const PLAYER_TITLE_CATALOG: PlayerTitleEntry[] = [
   { id: 'pl_patient', labelAr: 'قناص التوقيت', category: 'pill', descriptionAr: 'ينتظر الفرصة الكاملة للحسم' },
   { id: 'pl_nitro', labelAr: 'وقود النيترو', category: 'pill', descriptionAr: 'جاهز لانفجار الدمج السريع' },
   { id: 'pl_pure_iron', labelAr: 'فولاذ صافي', category: 'pill', descriptionAr: 'توازن صحي بين القوة والانتظار' },
-
-  // === Regional, Coalition & MU Spirit (10) ===
   { id: 'co_lion_tigris', labelAr: 'أسد دجلة والفرات', category: 'coalition', descriptionAr: 'مقاتل عراقي يرفع راية الوطن' },
   { id: 'co_baghdad_guard', labelAr: 'حارس بغداد', category: 'coalition', descriptionAr: 'رمز الثبات في الجبهات العراقية' },
   { id: 'co_pasta_pillar', labelAr: 'ركن تحالف P.A.S.T.A.', category: 'coalition', descriptionAr: 'فخر التضامن الإقليمي والدولي' },
@@ -171,8 +331,28 @@ export const PLAYER_TITLE_CATALOG: PlayerTitleEntry[] = [
   { id: 'co_alliance_voice', labelAr: 'سفير الميدان', category: 'coalition', descriptionAr: 'يمثل دولته بأحسن صورة' },
   { id: 'co_brotherhood', labelAr: 'حليف الأخوة', category: 'coalition', descriptionAr: 'تعاون مستمر في ساحات التحالف' },
   { id: 'co_free_agent', labelAr: 'الفارس الحر', category: 'coalition', descriptionAr: 'مقاتل مستقل يبحث عن وحدته المثالية' },
+  { id: 'co_iraq_vanguard', labelAr: 'طليعة العراق الكبرى', category: 'coalition', descriptionAr: 'دفاع مستميت عن أراضي الوطن' },
+  { id: 'co_lebanon_shield', labelAr: 'حارس جبهة لبنان', category: 'coalition', descriptionAr: 'ثبات لا يتزلزل في بلاد الأرز' },
+  { id: 'co_oman_vanguard', labelAr: 'صقر جبهة عمان', category: 'coalition', descriptionAr: 'عزم راسخ وإسناد دائم' },
+  { id: 'co_uae_falcon', labelAr: 'صقر الإمارات', category: 'coalition', descriptionAr: 'شراكة استراتيجية كبرى' },
+  { id: 'co_pasta_vanguard', labelAr: 'طليعة تحالف P.A.S.T.A.', category: 'coalition', descriptionAr: 'جبهة دولية موحدة وقوية' },
+  { id: 'co_basrah_knight', labelAr: 'فارس البصرة الفيحاء', category: 'coalition', descriptionAr: 'عطاء بلا حدود في الجنوب' },
+  { id: 'co_mosul_lion', labelAr: 'ضرغام حدباء نينوى', category: 'coalition', descriptionAr: 'شموخ وثبات في الشمال' },
+  { id: 'co_baghdad_falcon', labelAr: 'صقر العاصمة العباسية', category: 'coalition', descriptionAr: 'قلب النابض للعمليات' },
+  { id: 'co_erbil_guard', labelAr: 'حارس قلعة اربيل الشامخة', category: 'coalition', descriptionAr: 'إرث تاريخي من الصمود' },
+  { id: 'co_najaf_shield', labelAr: 'درع الفرات الأوسط', category: 'coalition', descriptionAr: 'إسناد استراتيجي متكامل' },
+  { id: 'co_coalition_hero', labelAr: 'بطل التحالف العربي', category: 'coalition', descriptionAr: 'روابط أخوة قتالية متينة' },
+  { id: 'co_strategic_ally', labelAr: 'الحليف الاستراتيجي الموثوق', category: 'coalition', descriptionAr: 'ركيزة أمان في المعارك' },
+  { id: 'co_pilled_commander', labelAr: 'قائد الكبسولة الموحدة', category: 'coalition', descriptionAr: 'منسق ضربات ساعة الصفر' },
+  { id: 'co_trench_brother', labelAr: 'أخو خندق وسلاح', category: 'coalition', descriptionAr: 'تضحية مشتركة في أوقات الشدة' },
+  { id: 'co_frontline_ambassador', labelAr: 'سفير الخطوط الأمامية', category: 'coalition', descriptionAr: 'يمثل روح المقاومة والشموخ' },
+  { id: 'co_united_front', labelAr: 'صاحب الجبهة الموحدة', category: 'coalition', descriptionAr: 'يعزز صفوف التضامن' },
+  { id: 'co_honor_badge', labelAr: 'وسام الشرف الإقليمي', category: 'coalition', descriptionAr: 'تقدير رفيع للمسيرة' },
+  { id: 'co_axis_pillar', labelAr: 'عماد دول المحور والبروكسي', category: 'coalition', descriptionAr: 'حماية وتأمين استقرار الحلف' },
+  { id: 'co_supreme_ambassador', labelAr: 'السفير الأعظم للتحالف', category: 'coalition', descriptionAr: 'رمز التعاون والانتصارات المشتركة' },
+  { id: 'co_legendary_comrade', labelAr: 'الرفيق الأسطوري', category: 'coalition', descriptionAr: 'تاريخ حافل بالتضامن والبطولات' },
 
-  // === Wealth Classification & Low-Damage (Lv.24+ < 10M) Roles ===
+  // === Wealth & Low-Damage Special Roles (20) ===
   { id: 'wl_billionaire', labelAr: 'ملياردير الحرب', category: 'wealth', descriptionAr: 'ثروة تتجاوز 50,000 عملة في التصنيف' },
   { id: 'wl_whale', labelAr: 'حوت الخزينة', category: 'wealth', descriptionAr: 'ثروة كبرى بين 20,000 و50,000 عملة' },
   { id: 'wl_prince', labelAr: 'أمير التجارة', category: 'wealth', descriptionAr: 'ثروة راسخة فوق 7,500 عملة' },
@@ -181,6 +361,18 @@ export const PLAYER_TITLE_CATALOG: PlayerTitleEntry[] = [
   { id: 'low_dmg_24', labelAr: 'خامل الساحة (Lv.24+ · أقل من 10M)', category: 'damage', descriptionAr: 'مستوى 24 فأعلى ودمج كلي أقل من 10 مليون' },
   { id: 'low_dmg_watcher', labelAr: 'شاهد على الجبهة', category: 'damage', descriptionAr: 'مستوى 24+ بدمج كلي أقل من 10M وأسبوعي أقل من مليون' },
   { id: 'combo_rich_quiet', labelAr: 'ثري الساحة الصامت', category: 'wealth', descriptionAr: 'يمتلك ثروة ممتازة مع دمج كلي أقل من 10M' },
+  { id: 'wl_gold_baron', labelAr: 'بارون الذهب والعملات', category: 'wealth', descriptionAr: 'سيطرة مالية مطلقة على التصنيف' },
+  { id: 'wl_treasury_lord', labelAr: 'سيد الخزائن الكبرى', category: 'wealth', descriptionAr: 'أرصدة ضخمة تدعم التحالف' },
+  { id: 'wl_silver_merchant', labelAr: 'تاجر الفضة والسيولة', category: 'wealth', descriptionAr: 'سيولة نقدية ممتازة دوماً' },
+  { id: 'wl_silent_investor', labelAr: 'المستثمر الصامت', category: 'wealth', descriptionAr: 'يبني ثروته بهدوء وثبات' },
+  { id: 'wl_market_whale', labelAr: 'حوت السوق المالي', category: 'wealth', descriptionAr: 'يتحكم بسيولة الصفقات الكبرى' },
+  { id: 'wl_apex_wealth', labelAr: 'قمة الثروة النقدية', category: 'wealth', descriptionAr: 'أعلى رصيد عملات مسجل' },
+  { id: 'wl_iron_safe', labelAr: 'صاحب الخزنة الحديدية', category: 'wealth', descriptionAr: 'أمن مالي متكامل' },
+  { id: 'wl_reserve_boss', labelAr: 'مدير الاحتياطي المالي', category: 'wealth', descriptionAr: 'مخزون عملات ضخم للطوارئ' },
+  { id: 'wl_gold_hand_wealth', labelAr: 'صاحب الأيدي الذهبية المالية', category: 'wealth', descriptionAr: 'أرباح متصاعدة بلا توقف' },
+  { id: 'wl_vault_king', labelAr: 'ملك الخزائن الوطنية', category: 'wealth', descriptionAr: 'ثروة تضاهي ميزانيات الدول' },
+  { id: 'wl_ultimate_tycoon_wealth', labelAr: 'القطب المالي المطلق', category: 'wealth', descriptionAr: 'أقصى درجات الثراء التجاري' },
+  { id: 'wl_supreme_treasurer', labelAr: 'خازن المال الأعظم', category: 'wealth', descriptionAr: 'مرجعية الثروة في التحالف' },
 ];
 
 export const SPECIAL_OVERRIDE_TITLES: Record<'7ayawi' | 'overseer' | 'khaleesi', PlayerTitleEntry[]> = {
@@ -355,9 +547,9 @@ function scoreCandidateTitles(citizen: CitizenSnapshot): PlayerTitleEntry[] {
   else if (wealth >= 2_500) push('wl_rising_cap', 68);
   else if (wealth > 0) push('wl_thrifty', 30);
 
-  // Low-Damage rule: Level >= 24 AND total career damage < 10M AND weekly < 10M
+  // Low-Damage rule: Level >= 24 AND total career damage < 10M (strictly based on Total, not weekly)
   // Veteran high-damage players (e.g. Lv.47 with 98.32M total) MUST NEVER receive this!
-  if (lv >= 24 && t < 10_000_000 && w < 10_000_000) {
+  if (lv >= 24 && t < 10_000_000) {
     push('low_dmg_24', 108);
     if (w < 1_000_000) push('low_dmg_watcher', 104);
     if (wealth >= 5_000) push('combo_rich_quiet', 99);
@@ -385,7 +577,6 @@ function matchesCustomRule(citizen: CitizenSnapshot, rule: CustomRoleRule): bool
   if (typeof rule.minLevel === 'number' && (citizen.level || 0) < rule.minLevel) return false;
   if (typeof rule.maxWeeklyDamage === 'number' && (citizen.weeklyDamage || 0) >= rule.maxWeeklyDamage) return false;
   if (typeof rule.minWealth === 'number' && (citizen.wealth || 0) < rule.minWealth) return false;
-  // Require at least one condition so empty rules don't blast everyone
   return Boolean(
     rule.targetUsername?.trim() ||
       typeof rule.minLevel === 'number' ||
@@ -395,19 +586,16 @@ function matchesCustomRule(citizen: CitizenSnapshot, rule: CustomRoleRule): bool
 }
 
 /**
- * Evaluates a citizen's rarity tier and assigned Arabic titles.
- * Mandatory exact overrides:
- * - "7ayawi"   -> 5 titles: المطور, التاجر, المجاهد, اللواء, عدو اوفرسيل
- * - "overseer" -> includes "زنديق"
- * - "khaleesi" -> includes "أم التنانين (Mother of Dragons)"
- * Automatic extra rule:
- * - Level >= 24 && totalDamage < 10,000,000 && weeklyDamage < 10,000,000 -> "خامل الساحة (Lv.24+ · أقل من 10M)"
+ * Evaluates a citizen's rarity tier, assigned Arabic titles from the 350 catalog,
+ * and enforces weekly Monday reset tracking.
  */
 export function evaluatePlayerTitles(
   citizen: CitizenSnapshot,
   customRules: CustomRoleRule[] = []
 ): EvaluatedPlayerTitles {
   const key = (citizen.username || '').trim().toLowerCase();
+  const weeklyResetKey = getWeeklyMondayResetKey();
+
   const customMatches: PlayerTitleEntry[] = customRules
     .filter((r) => matchesCustomRule(citizen, r))
     .map((r) => ({
@@ -439,6 +627,7 @@ export function evaluatePlayerTitles(
       accentColorHex: '#fbbf24',
       badgeClass: 'border-amber-400/90 bg-amber-500/20 text-amber-800 dark:text-amber-200',
       cardBorderHex: '#fbbf24',
+      weeklyResetKey,
     };
   }
 
@@ -447,11 +636,8 @@ export function evaluatePlayerTitles(
   const totalCareerDamage = citizen.totalDamage || 0;
   const isLowDmgCandidate =
     (citizen.level || 0) >= 24 &&
-    totalCareerDamage < 10_000_000 &&
-    (citizen.weeklyDamage || 0) < 10_000_000;
-  const mandatoryLowDmg = isLowDmgCandidate
-    ? ranked.find((t) => t.id === 'low_dmg_24')
-    : undefined;
+    totalCareerDamage < 10_000_000;
+  const mandatoryLowDmg = isLowDmgCandidate ? ranked.find((t) => t.id === 'low_dmg_24') : undefined;
 
   if (key === 'overseer') {
     const forced = SPECIAL_OVERRIDE_TITLES.overseer[0];
@@ -468,6 +654,7 @@ export function evaluatePlayerTitles(
       accentColorHex: rarityInfo.accentColorHex,
       badgeClass: rarityInfo.badgeClass,
       cardBorderHex: rarityInfo.cardBorderHex,
+      weeklyResetKey,
     };
   }
 
@@ -486,10 +673,10 @@ export function evaluatePlayerTitles(
       accentColorHex: rarityInfo.accentColorHex,
       badgeClass: rarityInfo.badgeClass,
       cardBorderHex: rarityInfo.cardBorderHex,
+      weeklyResetKey,
     };
   }
 
-  // Regular players: strictly enforce rarity count (Normal 1, Rare 2, Legendary 3, Anomaly 4)
   const uniqueCustom = dedupeTitles(customMatches);
   const remainingRanked = ranked.filter(
     (t) => !uniqueCustom.some((c) => c.labelAr.trim().toLowerCase() === t.labelAr.trim().toLowerCase())
@@ -520,5 +707,6 @@ export function evaluatePlayerTitles(
     accentColorHex: rarityInfo.accentColorHex,
     badgeClass: rarityInfo.badgeClass,
     cardBorderHex: rarityInfo.cardBorderHex,
+    weeklyResetKey,
   };
 }
