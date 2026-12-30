@@ -22,7 +22,7 @@ interface CountriesSectionProps {
 }
 
 type ScopeFilter = 'coalition' | 'alliance' | 'allies' | 'all';
-type SortBy = 'weeklyDamage' | 'totalDamage' | 'perCitizen' | 'population' | 'wars' | 'warCount' | 'ecoCount';
+type SortBy = 'weeklyDamage' | 'totalDamage' | 'perCitizen' | 'population' | 'wars' | 'warCount' | 'ecoCount' | 'countryName';
 
 export function CountriesSection({
   countries,
@@ -38,7 +38,6 @@ export function CountriesSection({
   const [sortBy, setSortBy] = useState<SortBy>('weeklyDamage');
   const [query, setQuery] = useState('');
   const [coalitionRoles, setCoalitionRoles] = useState<CoalitionRolesPayload | null>(null);
-  const [autoPoll, setAutoPoll] = useState(true);
   const [boosting, setBoosting] = useState(false);
 
   // P2: Time Machine & 1v1 Country Comparator + Strategic Resources Risk
@@ -86,12 +85,11 @@ export function CountriesSection({
   }, [loadCoalitionRoles]);
 
   useEffect(() => {
-    if (!autoPoll) return;
     const timer = setInterval(() => {
       void loadCoalitionRoles(false);
-    }, 15_000);
+    }, 3_600_000);
     return () => clearInterval(timer);
-  }, [autoPoll, loadCoalitionRoles]);
+  }, [loadCoalitionRoles]);
 
   const roleMap = useMemo(() => {
     const map = new Map<string, CoalitionRolesPayload['countries'][number]>();
@@ -125,6 +123,7 @@ export function CountriesSection({
         if (sortBy === 'wars') return b.activeWarsCount - a.activeWarsCount;
         if (sortBy === 'warCount') return (roleMap.get(b.id)?.war ?? b.roleBreakdown?.war ?? 0) - (roleMap.get(a.id)?.war ?? a.roleBreakdown?.war ?? 0);
         if (sortBy === 'ecoCount') return (roleMap.get(b.id)?.eco ?? b.roleBreakdown?.eco ?? 0) - (roleMap.get(a.id)?.eco ?? a.roleBreakdown?.eco ?? 0);
+        if (sortBy === 'countryName') return a.nameAr.localeCompare(b.nameAr, 'ar');
         return b.weeklyDamage - a.weeklyDamage;
       });
   }, [countries, scope, sortBy, query, roleMap]);
@@ -198,23 +197,12 @@ export function CountriesSection({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => setAutoPoll((v) => !v)}
-                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                  autoPoll
-                    ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)]'
-                }`}
-              >
-                {autoPoll ? 'تحديث تلقائي مستمر (15ث)' : 'التحديث التلقائي متوقف'}
-              </button>
-              <button
-                type="button"
                 disabled={boosting}
                 onClick={() => void loadCoalitionRoles(true)}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-60"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${boosting ? 'animate-spin' : ''}`} />
-                <span>{boosting ? 'جارٍ المسح...' : 'توسيع المسح (+50 حساب)'}</span>
+                <span>{boosting ? 'جارٍ المسح...' : 'فحص دفعة إضافية'}</span>
               </button>
             </div>
           </div>
@@ -326,6 +314,7 @@ export function CountriesSection({
             <option value="warCount">عدد الحربيين المفحوصين</option>
             <option value="ecoCount">عدد الايكو المفحوصين</option>
             <option value="wars">عدد الحروب / الجبهات</option>
+            <option value="countryName">اسم الدولة (أبجدياً)</option>
           </select>
         </div>
       </div>

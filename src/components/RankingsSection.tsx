@@ -71,8 +71,10 @@ export function RankingsSection({
   const [coalitionOnly, setCoalitionOnly] = useState(false);
   const [growthWindow, setGrowthWindow] = useState<GrowthWindow>('7');
 
-  // Rich Citizen Filters: Search, Role/Playstyle, Pill/Debuff status, Min Level
+  // Rich Citizen Filters: Search, Country, Sort, Role/Playstyle, Pill/Debuff status, Min Level
   const [citizenSearch, setCitizenSearch] = useState('');
+  const [countryFilter, setCountryFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<'metric' | 'country' | 'level' | 'wealth' | 'lastActive'>('metric');
   const [roleFilter, setRoleFilter] = useState<'all' | PlaystyleMode>('all');
   const [pillFilter, setPillFilter] = useState<PillFilter>('all');
   const [minLevel, setMinLevel] = useState<string>('');
@@ -90,11 +92,60 @@ export function RankingsSection({
     [countries]
   );
 
+  const availableCountries = useMemo(() => {
+    const counts = new Map<string, { id: string; code: string; nameAr: string; count: number; isIraq: boolean; isCoalition: boolean }>();
+    const countryMeta = new Map(countries.map((c) => [c.id, c]));
+
+    const addCount = (id: string, code: string, nameAr: string) => {
+      if (!id && !nameAr) return;
+      const key = id || nameAr;
+      const meta = countryMeta.get(id);
+      const prev = counts.get(key);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        counts.set(key, {
+          id: key,
+          code: meta?.code || code || 'xx',
+          nameAr: meta?.nameAr || nameAr || 'غير معروف',
+          count: 1,
+          isIraq: Boolean(meta?.isIraq || code === 'iq'),
+          isCoalition: Boolean(meta?.isInIraqAlliance || meta?.isIraqAlly),
+        });
+      }
+    };
+
+    if (board === 'musWeekly' || board === 'musTotal' || board === 'musWealth') {
+      const list = board === 'musWeekly' ? topWeeklyMus : board === 'musTotal' ? topTotalMus : topWealthMus;
+      for (const m of list) addCount(m.countryId, m.countryCode, m.countryName);
+    } else if (board === 'countriesWeekly') {
+      for (const c of countries) addCount(c.id, c.code, c.nameAr);
+    } else {
+      const list =
+        board === 'citizensWeekly'
+          ? topWeeklyCitizens
+          : board === 'citizensTotal'
+            ? topTotalCitizens
+            : topWealthCitizens.length > 0
+              ? topWealthCitizens
+              : topWeeklyCitizens;
+      for (const c of list) addCount(c.countryId, c.countryCode, c.countryName);
+    }
+
+    return Array.from(counts.values()).sort((a, b) => {
+      if (a.isIraq !== b.isIraq) return a.isIraq ? -1 : 1;
+      if (a.isCoalition !== b.isCoalition) return a.isCoalition ? -1 : 1;
+      if (b.count !== a.count) return b.count - a.count;
+      return a.nameAr.localeCompare(b.nameAr, 'ar');
+    });
+  }, [board, countries, topWeeklyCitizens, topTotalCitizens, topWealthCitizens, topWeeklyMus, topTotalMus, topWealthMus]);
+
   const filterCitizens = (list: CitizenSnapshot[]) => {
     const q = citizenSearch.trim().toLowerCase();
     const minLv = minLevel !== '' ? Number(minLevel) : 0;
-    return list.filter((c) => {
+    const filtered = list.filter((c) => {
       if (coalitionOnly && !coalitionIds.has(c.countryId)) return false;
+      if (countryFilter !== 'all' && c.countryId !== countryFilter && c.countryName !== countryFilter) return false;
       if (roleFilter !== 'all' && c.playstyle !== roleFilter) return false;
       if (pillFilter === 'pilled' && !c.isPilled) return false;
       if (pillFilter === 'notPilled' && c.isPilled) return false;
@@ -110,15 +161,38 @@ export function RankingsSection({
       }
       return true;
     });
+
+    if (sortBy === 'country') {
+      return [...filtered].sort((a, b) => a.countryName.localeCompare(b.countryName, 'ar') || b.weeklyDamage - a.weeklyDamage);
+    }
+    if (sortBy === 'level') {
+      return [...filtered].sort((a, b) => b.level - a.level || b.weeklyDamage - a.weeklyDamage);
+    }
+    if (sortBy === 'wealth') {
+      return [...filtered].sort((a, b) => (b.wealth ?? 0) - (a.wealth ?? 0) || b.weeklyDamage - a.weeklyDamage);
+    }
+    if (sortBy === 'lastActive') {
+      return [...filtered].sort((a, b) => {
+        const ta = a.lastConnectionAt ? Date.parse(a.lastConnectionAt) : 0;
+        const tb = b.lastConnectionAt ? Date.parse(b.lastConnectionAt) : 0;
+        return tb - ta;
+      });
+    }
+    return filtered;
   };
 
   const filterMus = (list: MuSummary[]) => {
     const q = citizenSearch.trim().toLowerCase();
-    return list.filter((m) => {
+    const filtered = list.filter((m) => {
       if (coalitionOnly && !coalitionIds.has(m.countryId)) return false;
+      if (countryFilter !== 'all' && m.countryId !== countryFilter && m.countryName !== countryFilter) return false;
       if (q && !m.name.toLowerCase().includes(q) && !m.countryName.toLowerCase().includes(q)) return false;
       return true;
     });
+    if (sortBy === 'country') {
+      return [...filtered].sort((a, b) => a.countryName.localeCompare(b.countryName, 'ar') || b.weeklyDamage - a.weeklyDamage);
+    }
+    return filtered;
   };
 
   const activeCitizens =
@@ -159,9 +233,11 @@ export function RankingsSection({
               : [...topWeeklyMus].sort((a, b) => (b.wealth ?? 0) - (a.wealth ?? 0))
           );
 
-  const filteredCountries = coalitionOnly
-    ? countries.filter((c) => coalitionIds.has(c.id))
-    : countries.slice(0, 80);
+  const filteredCountries = countries.filter((c) => {
+    if (coalitionOnly && !coalitionIds.has(c.id)) return false;
+    if (countryFilter !== 'all' && c.id !== countryFilter && c.nameAr !== countryFilter) return false;
+    return true;
+  });
 
   const mult = GROWTH_MULT[growthWindow];
 
@@ -170,7 +246,7 @@ export function RankingsSection({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-xl font-extrabold text-[var(--text-primary)]">
-            التصنيفات العالمية، تصنيف الثروة، وبحث الحربيين (حتى 150 حساباً)
+            التصنيفات العالمية، تصنيف الثروة، وبحث الحربيين ({topWeeklyCitizens.length} حساباً)
           </h1>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
             صور حقيقية، آخر نشاط، حالة الكبسولة والدي بف، رانك الثروة، نمو {growthWindow} يوماً، واضغط على أي وحدة لعرض أعضائها.
@@ -246,60 +322,96 @@ export function RankingsSection({
         ))}
       </div>
 
-      {/* SpyWarEra-inspired Live Citizen Filters & Summary KPI Strip */}
-      {(board === 'citizensWeekly' || board === 'citizensTotal' || board === 'citizensWealth') && (
-        <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="inline-flex items-center gap-1 font-bold text-[var(--text-secondary)]">
-              <Filter className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-              فلترة:
-            </span>
-            <div className="relative flex-1 min-w-[180px] max-w-xs">
-              <Search className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-              <input
-                type="search"
-                value={citizenSearch}
-                onChange={(e) => setCitizenSearch(e.target.value)}
-                placeholder="اسم اللاعب أو الوحدة أو الدولة..."
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] py-1.5 pr-8 pl-2.5 text-xs text-[var(--text-primary)]"
-              />
-            </div>
-
-            <select
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value as 'all' | PlaystyleMode)}
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-            >
-              <option value="all">كل التصنيفات</option>
-              <option value="war">حربي (War)</option>
-              <option value="eco">ايكو (Eco)</option>
-              <option value="looter">لوتر (Looter)</option>
-              <option value="hybrid">هجين (Hybrid)</option>
-            </select>
-
-            <select
-              value={pillFilter}
-              onChange={(e) => setPillFilter(e.target.value as PillFilter)}
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-            >
-              <option value="all">كل حالات الكبسولة</option>
-              <option value="pilled">مكبسل (Buffed)</option>
-              <option value="notPilled">غير مكبسل</option>
-              <option value="debuffed">عليه دي بف (Debuffed)</option>
-              <option value="ready">مستعد للكبسة</option>
-            </select>
-
+      {/* Shared Country / Search / Sort Toolbar across ALL boards */}
+      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="inline-flex items-center gap-1 font-bold text-[var(--text-secondary)]">
+            <Filter className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+            فلترة وفرز:
+          </span>
+          <div className="relative flex-1 min-w-[160px] max-w-xs">
+            <Search className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
             <input
-              type="number"
-              min={1}
-              max={100}
-              value={minLevel}
-              onChange={(e) => setMinLevel(e.target.value)}
-              placeholder="أقل لفل"
-              aria-label="الحد الأدنى للمستوى"
-              className="w-24 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono-num text-xs text-[var(--text-primary)]"
+              type="search"
+              value={citizenSearch}
+              onChange={(e) => setCitizenSearch(e.target.value)}
+              placeholder="اسم اللاعب أو الوحدة أو الدولة..."
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] py-1.5 pr-8 pl-2.5 text-xs text-[var(--text-primary)]"
             />
           </div>
+
+          <select
+            aria-label="تصفية حسب الدولة"
+            value={countryFilter}
+            onChange={(e) => setCountryFilter(e.target.value)}
+            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] max-w-[200px]"
+          >
+            <option value="all">كل الدول ({availableCountries.length})</option>
+            {availableCountries.map((c) => (
+              <option key={c.id} value={c.id}>
+                {countryCodeToFlag(c.code)} {c.nameAr} ({c.count})
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="فرز النتائج"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+          >
+            <option value="metric">فرز: الأعلى في الجدول</option>
+            <option value="country">فرز: حسب الدولة</option>
+            {(board === 'citizensWeekly' || board === 'citizensTotal' || board === 'citizensWealth') && (
+              <>
+                <option value="level">فرز: الأعلى مستوى</option>
+                <option value="wealth">فرز: الأعلى ثروة</option>
+                <option value="lastActive">فرز: آخر نشاط</option>
+              </>
+            )}
+          </select>
+
+          {(board === 'citizensWeekly' || board === 'citizensTotal' || board === 'citizensWealth') && (
+            <>
+              <select
+                value={roleFilter}
+                onChange={(e) => setRoleFilter(e.target.value as 'all' | PlaystyleMode)}
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+              >
+                <option value="all">كل التصنيفات</option>
+                <option value="war">حربي (War)</option>
+                <option value="eco">ايكو (Eco)</option>
+                <option value="looter">لوتر (Looter)</option>
+                <option value="hybrid">هجين (Hybrid)</option>
+              </select>
+
+              <select
+                value={pillFilter}
+                onChange={(e) => setPillFilter(e.target.value as PillFilter)}
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+              >
+                <option value="all">كل حالات الكبسولة</option>
+                <option value="pilled">مكبسل (Buffed)</option>
+                <option value="notPilled">غير مكبسل</option>
+                <option value="debuffed">عليه دي بف (Debuffed)</option>
+                <option value="ready">مستعد للكبسة</option>
+              </select>
+
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={minLevel}
+                onChange={(e) => setMinLevel(e.target.value)}
+                placeholder="أقل لفل"
+                aria-label="الحد الأدنى للمستوى"
+                className="w-24 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono-num text-xs text-[var(--text-primary)]"
+              />
+            </>
+          )}
+        </div>
+
+        {(board === 'citizensWeekly' || board === 'citizensTotal' || board === 'citizensWealth') && (
 
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5 border-t border-[var(--border-subtle)] pt-3 text-center text-xs">
             <div className="rounded-lg bg-[var(--bg-elevated)] py-2">
@@ -323,8 +435,8 @@ export function RankingsSection({
               <span className="font-mono-num text-base font-extrabold text-rose-300">{activeSummary.debuffed}</span>
             </div>
           </div>
-        </section>
-      )}
+        )}
+      </section>
 
       {/* Table Output */}
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
@@ -571,7 +683,7 @@ export function RankingsSection({
               حاسبة ميزانية طلبات WarEra API وتجميع tRPC Batch
             </h2>
             <p className="text-[11px] text-[var(--text-muted)]">
-              خطط لفترة التحديث الآمنة لمراقبة 100–150+ لاعب ووحدة دون حظر HTTP 429.
+              خطط لفترة التحديث الآمنة لمراقبة جميع اللاعبين والوحدات دون حظر HTTP 429.
             </p>
           </div>
         </div>

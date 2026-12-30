@@ -35,9 +35,12 @@ import {
 } from './lib/playerProfile';
 import { auth, testFirestoreConnection } from './lib/firebase';
 import {
+  fetchCitizensDirectoryFromFirestore,
   fetchCustomRolesFromFirestore,
   fetchGlobalSearchMetrics,
+  isSignedInVerifiedAdmin,
   recordPlayerSearchInFirestore,
+  saveCitizensDirectoryToFirestore,
   saveHistorySnapshotToFirestore,
 } from './lib/firestoreStore';
 
@@ -77,7 +80,6 @@ export default function App() {
   const [hasUserApiKey, setHasUserApiKey] = useState(() =>
     typeof window !== 'undefined' ? Boolean(loadUserWarEraApiKey()) : false
   );
-  const [autoRefresh, setAutoRefresh] = useState(true);
 
   // Firebase Auth, Firestore metrics, Custom Roles & in-memory Admin Permission Token
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -145,11 +147,47 @@ export default function App() {
 
     try {
       const url = forceRefresh ? '/api/warera/overview?refresh=1' : '/api/warera/overview';
-      const res = await fetch(url, { headers: getWarEraRequestHeaders() });
+      const [res, firestoreCitizens] = await Promise.all([
+        fetch(url, { headers: getWarEraRequestHeaders() }),
+        fetchCitizensDirectoryFromFirestore().catch(() => [] as CitizenSnapshot[]),
+      ]);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = (await res.json()) as OverviewPayload;
-      setOverview(payload);
+
+      // Merge Firestore persisted citizen directory so every visitor sees all saved players without a 150 cap
+      const mergedById = new Map<string, CitizenSnapshot>();
+      for (const c of firestoreCitizens) {
+        if (c.id) mergedById.set(c.id, c);
+      }
+      for (const c of [
+        ...payload.topWeeklyCitizens,
+        ...payload.topTotalCitizens,
+        ...(payload.topWealthCitizens ?? []),
+        ...payload.iraqCitizensSample,
+      ]) {
+        if (!c.id) continue;
+        const prev = mergedById.get(c.id);
+        // Prefer richer live profile over placeholder or older Firestore record
+        if (!prev || c.level > 0 || !prev.level) {
+          mergedById.set(c.id, prev ? { ...prev, ...c, weeklyDamage: Math.max(c.weeklyDamage, prev.weeklyDamage), totalDamage: Math.max(c.totalDamage, prev.totalDamage), wealth: Math.max(c.wealth ?? 0, prev.wealth ?? 0) } : c);
+        }
+      }
+
+      const allMerged = Array.from(mergedById.values());
+      const mergedPayload: OverviewPayload = {
+        ...payload,
+        scannedCitizensCount: Math.max(payload.scannedCitizensCount, allMerged.length),
+        topWeeklyCitizens: [...allMerged].sort((a, b) => b.weeklyDamage - a.weeklyDamage || b.level - a.level),
+        topTotalCitizens: [...allMerged].sort((a, b) => b.totalDamage - a.totalDamage || b.level - a.level),
+        topWealthCitizens: [...allMerged].sort((a, b) => (b.wealth ?? 0) - (a.wealth ?? 0) || b.level - a.level),
+        iraqCitizensSample: allMerged
+          .filter((c) => c.countryId === payload.iraq.id || c.countryCode === 'iq')
+          .sort((a, b) => b.weeklyDamage - a.weeklyDamage || b.level - a.level),
+      };
+
+      setOverview(mergedPayload);
       setSelectedCountryId((prev) => prev ?? payload.iraq.id);
+
       if (auth.currentUser?.emailVerified) {
         void saveHistorySnapshotToFirestore({
           entityType: 'country',
@@ -160,6 +198,19 @@ export default function App() {
           wealth: payload.iraq.wealth,
           recordedAt: payload.fetchedAt,
         });
+      }
+
+      // If signed in as verified admin, persist full scanned citizens archive to Firestore
+      if (isSignedInVerifiedAdmin()) {
+        fetch('/api/warera/citizens-archive')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((archive: { citizens?: CitizenSnapshot[] } | null) => {
+            const toSave = archive?.citizens && archive.citizens.length > 0 ? archive.citizens : allMerged;
+            if (toSave.length > 0) {
+              void saveCitizensDirectoryToFirestore(toSave);
+            }
+          })
+          .catch(() => {});
       }
     } catch {
       setError('تعذر تحميل بيانات لوحة War 7ayawi. يرجى المحاولة مرة أخرى.');
@@ -173,13 +224,13 @@ export default function App() {
     void loadOverview(false);
   }, [loadOverview]);
 
+  // Quiet background refresh once every 1 hour (no user toggle to prevent accidental disable)
   useEffect(() => {
-    if (!autoRefresh) return;
     const timer = window.setInterval(() => {
-      void loadOverview(true);
-    }, 180_000);
+      void loadOverview(false);
+    }, 3_600_000);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, loadOverview]);
+  }, [loadOverview]);
 
   const handleRecordAndInspectCitizen = useCallback((citizen: CitizenSnapshot) => {
     setInspectedCitizen(citizen);
@@ -298,18 +349,7 @@ export default function App() {
             <span className="text-[var(--text-muted)]">{overview.sourceNoteAr}</span>
           </div>
           <div className="flex flex-wrap items-center gap-3 font-mono-num text-[var(--text-muted)] whitespace-nowrap">
-            <button
-              type="button"
-              onClick={() => setAutoRefresh((v) => !v)}
-              className={`rounded-md border px-2 py-0.5 text-[11px] font-sans font-semibold transition-colors ${
-                autoRefresh
-                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)]'
-              }`}
-              title="تحديث تلقائي كل 3 دقائق"
-            >
-              {autoRefresh ? '● تحديث تلقائي (3د)' : '○ تحديث تلقائي متوقف'}
-            </button>
+            <span>المحفوظون: {overview.scannedCitizensCount}</span>
             <span>بحث محفوظ: {totalSavedSearches}</span>
             <span>آخر تحديث: {formatTimeArabic(overview.fetchedAt)}</span>
           </div>

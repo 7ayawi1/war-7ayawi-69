@@ -76,6 +76,32 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "createdAt"]
+    },
+    "CitizenDirectory": {
+      "title": "CitizenDirectory",
+      "description": "Persistent public directory of scanned WarEra citizens across Iraq, coalition, and global leaderboards.",
+      "type": "object",
+      "properties": {
+        "citizenId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "countryId": { "type": "string", "maxLength": 64 },
+        "countryName": { "type": "string", "maxLength": 80 },
+        "countryCode": { "type": "string", "maxLength": 10 },
+        "muId": { "type": "string", "maxLength": 64 },
+        "muName": { "type": "string", "maxLength": 100 },
+        "avatarUrl": { "type": "string", "maxLength": 300 },
+        "level": { "type": "number" },
+        "weeklyDamage": { "type": "number" },
+        "totalDamage": { "type": "number" },
+        "wealth": { "type": "number" },
+        "playstyle": { "type": "string", "enum": ["war", "eco", "looter", "hybrid"] },
+        "isPilled": { "type": "boolean" },
+        "hasDebuff": { "type": "boolean" },
+        "isPillReady": { "type": "boolean" },
+        "lastConnectionAt": { "type": "string", "maxLength": 48 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["citizenId", "username", "level", "weeklyDamage", "totalDamage", "playstyle", "updatedAt"]
     }
   },
   "firestore": {
@@ -98,6 +124,10 @@
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "Protected admin role allowlist."
+    },
+    "/citizens_directory/{citizenId}": {
+      "schema": { "$ref": "#/entities/CitizenDirectory" },
+      "description": "Full persisted directory of scanned WarEra citizens (no arbitrary 150 cap), publicly readable and admin-synced."
     }
   }
 }

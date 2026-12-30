@@ -66,6 +66,7 @@ export function FrontsAndMusSection({
   onOpenAiAdvisor,
 }: FrontsAndMusSectionProps) {
   const [frontFilter, setFrontFilter] = useState<'coalition' | 'all'>('coalition');
+  const [countryFilter, setCountryFilter] = useState<string>('all');
 
   const [muQuery, setMuQuery] = useState('');
   const [muLoading, setMuLoading] = useState(false);
@@ -179,15 +180,32 @@ export function FrontsAndMusSection({
     };
   }, []);
 
-  const visibleFronts = activeFronts.filter((f) =>
-    frontFilter === 'coalition' ? f.involvesIraq || f.involvesAlliance || f.involvesAlly : true
-  );
+  const availableFrontCountries = useMemo(() => {
+    const map = new Map<string, { code: string; nameAr: string }>();
+    for (const f of activeFronts) {
+      if (f.attackerName) map.set(f.attackerName, { code: f.attackerCode, nameAr: f.attackerName });
+      if (f.defenderName) map.set(f.defenderName, { code: f.defenderCode, nameAr: f.defenderName });
+    }
+    for (const op of lootOpportunities) {
+      if (op.attackerName) map.set(op.attackerName, { code: op.attackerCode, nameAr: op.attackerName });
+      if (op.defenderName) map.set(op.defenderName, { code: op.defenderCode, nameAr: op.defenderName });
+    }
+    for (const m of topMus) {
+      if (m.countryName) map.set(m.countryName, { code: m.countryCode, nameAr: m.countryName });
+    }
+    return Array.from(map.values()).sort((a, b) => a.nameAr.localeCompare(b.nameAr, 'ar'));
+  }, [activeFronts, lootOpportunities, topMus]);
+
+  const visibleFronts = activeFronts
+    .filter((f) => (frontFilter === 'coalition' ? f.involvesIraq || f.involvesAlliance || f.involvesAlly : true))
+    .filter((f) => countryFilter === 'all' || f.attackerName === countryFilter || f.defenderName === countryFilter);
 
   const filteredBounties = useMemo(() => {
     return lootOpportunities
       .filter((op) => (bountyScope === 'coalition' ? op.involvesCoalition : true))
+      .filter((op) => countryFilter === 'all' || op.attackerName === countryFilter || op.defenderName === countryFilter)
       .filter((op) => op.moneyPool >= minBountyPool);
-  }, [lootOpportunities, bountyScope, minBountyPool]);
+  }, [lootOpportunities, bountyScope, minBountyPool, countryFilter]);
 
   async function scanMu(muId: string) {
     const id = muId.trim();
@@ -637,6 +655,19 @@ export function FrontsAndMusSection({
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <select
+                aria-label="تصفية حسب الدولة"
+                value={countryFilter}
+                onChange={(e) => setCountryFilter(e.target.value)}
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[var(--text-primary)] max-w-[180px]"
+              >
+                <option value="all">كل الدول ({availableFrontCountries.length})</option>
+                {availableFrontCountries.map((c) => (
+                  <option key={c.nameAr} value={c.nameAr}>
+                    {countryCodeToFlag(c.code)} {c.nameAr}
+                  </option>
+                ))}
+              </select>
+              <select
                 aria-label="نطاق العقود"
                 value={bountyScope}
                 onChange={(e) => setBountyScope(e.target.value as 'all' | 'coalition')}
@@ -671,7 +702,7 @@ export function FrontsAndMusSection({
 
           {readinessFilter === 'debuffed' && (
             <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-              تنبيه التأثير السلبي: الضرب الآن يخفض ناتجك بنسبة 20% ويرفع تكلفة كل 1K دمج. يُنصح بالانتظار أو استهداف المجمعات الضخمة فقط.
+              تنبيه التأثير السلبي: الضرب الآن يخفض ناتجك بنسبة 20% ويرفع تكلفة كل 1M دمج. يُنصح بالانتظار أو استهداف المجمعات الضخمة فقط.
             </div>
           )}
 
@@ -807,29 +838,44 @@ export function FrontsAndMusSection({
               متابعة فورية للمعارك الجارية الآن مع مؤقت عد تنازلي حي للجولة.
             </p>
           </div>
-          <div className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1">
-            <button
-              type="button"
-              onClick={() => setFrontFilter('coalition')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                frontFilter === 'coalition'
-                  ? 'bg-[var(--accent-primary)] text-[var(--accent-fg)] font-semibold'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="تصفية الجبهات حسب الدولة"
+              value={countryFilter}
+              onChange={(e) => setCountryFilter(e.target.value)}
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] max-w-[180px]"
             >
-              العراق والتحالف والحلفاء
-            </button>
-            <button
-              type="button"
-              onClick={() => setFrontFilter('all')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                frontFilter === 'all'
-                  ? 'bg-[var(--accent-primary)] text-[var(--accent-fg)] font-semibold'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              كل الجبهات النشطة ({activeFronts.length})
-            </button>
+              <option value="all">كل الدول ({availableFrontCountries.length})</option>
+              {availableFrontCountries.map((c) => (
+                <option key={c.nameAr} value={c.nameAr}>
+                  {countryCodeToFlag(c.code)} {c.nameAr}
+                </option>
+              ))}
+            </select>
+            <div className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1">
+              <button
+                type="button"
+                onClick={() => setFrontFilter('coalition')}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  frontFilter === 'coalition'
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-fg)] font-semibold'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                العراق والتحالف والحلفاء
+              </button>
+              <button
+                type="button"
+                onClick={() => setFrontFilter('all')}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  frontFilter === 'all'
+                    ? 'bg-[var(--accent-primary)] text-[var(--accent-fg)] font-semibold'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                كل الجبهات النشطة ({activeFronts.length})
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1079,7 +1125,7 @@ export function FrontsAndMusSection({
               <tbody className="divide-y divide-[var(--border-subtle)]">
                 {warHistory.pastBattles
                   .filter((b) => (pastFilter === 'coalition' ? b.involvesCoalition : true))
-                  .slice(0, 12)
+                  .filter((b) => countryFilter === 'all' || b.attackerName === countryFilter || b.defenderName === countryFilter)
                   .map((b) => (
                     <tr key={b.id} className="hover:bg-[var(--bg-elevated)]">
                       <td className="py-2.5 px-3 font-semibold text-[var(--text-primary)] whitespace-nowrap">
@@ -1131,7 +1177,9 @@ export function FrontsAndMusSection({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]">
-              {topMus.slice(0, 15).map((mu, idx) => (
+              {topMus
+                .filter((m) => countryFilter === 'all' || m.countryName === countryFilter)
+                .map((mu, idx) => (
                 <tr key={mu.id} className="hover:bg-[var(--bg-elevated)]">
                   <td className="py-2.5 px-3 font-mono-num text-[var(--text-muted)]">{mu.rank || idx + 1}</td>
                   <td className="py-2.5 px-3 font-semibold text-[var(--text-primary)]">{mu.name}</td>

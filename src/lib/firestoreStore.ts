@@ -251,3 +251,106 @@ export async function fetchHistorySnapshotsForGrowth(entityType: 'country' | 'pl
     return [];
   }
 }
+
+export async function saveCitizensDirectoryToFirestore(citizens: CitizenSnapshot[]): Promise<number> {
+  if (!isSignedInVerifiedAdmin() || citizens.length === 0) return 0;
+  let saved = 0;
+  const CHUNK_SIZE = 350; // Stay safely under Firestore's 500-op batch limit
+
+  for (let i = 0; i < citizens.length; i += CHUNK_SIZE) {
+    const chunk = citizens.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    let ops = 0;
+
+    for (const c of chunk) {
+      const rawId = c.id || '';
+      if (!rawId || rawId.startsWith('demo-')) continue;
+      const cid = sanitizeId(rawId);
+      const playstyle =
+        c.playstyle === 'war' || c.playstyle === 'eco' || c.playstyle === 'looter' || c.playstyle === 'hybrid'
+          ? c.playstyle
+          : 'war';
+
+      const docData: Record<string, unknown> = {
+        citizenId: cid,
+        username: String(c.username || cid).slice(0, 80),
+        countryId: String(c.countryId || '').slice(0, 64),
+        countryName: String(c.countryName || '').slice(0, 80),
+        countryCode: String(c.countryCode || 'xx').slice(0, 10),
+        muId: String(c.muId || '').slice(0, 64),
+        muName: String(c.muName || '').slice(0, 100),
+        avatarUrl: String(c.avatarUrl || '').slice(0, 300),
+        level: Math.max(0, Math.min(500, Number(c.level || 0))),
+        weeklyDamage: Math.max(0, Number(c.weeklyDamage || 0)),
+        totalDamage: Math.max(0, Number(c.totalDamage || 0)),
+        wealth: Math.max(0, Number(c.wealth || 0)),
+        playstyle,
+        isPilled: Boolean(c.isPilled),
+        hasDebuff: Boolean(c.hasDebuff),
+        isPillReady: Boolean(c.isPillReady),
+        lastConnectionAt: String(c.lastConnectionAt || '').slice(0, 48),
+        updatedAt: serverTimestamp(),
+      };
+
+      batch.set(doc(db, 'citizens_directory', cid), docData, { merge: true });
+      ops++;
+    }
+
+    if (ops > 0) {
+      try {
+        await batch.commit();
+        saved += ops;
+      } catch (err) {
+        console.warn('Could not save citizens_directory batch:', err);
+      }
+    }
+  }
+
+  return saved;
+}
+
+export async function fetchCitizensDirectoryFromFirestore(): Promise<CitizenSnapshot[]> {
+  try {
+    const q = query(collection(db, 'citizens_directory'), where('level', '>=', 0));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      const weeklyDamage = Number(data.weeklyDamage || 0);
+      const playstyle = (data.playstyle as CitizenSnapshot['playstyle']) || 'war';
+      return {
+        id: String(data.citizenId || d.id),
+        username: String(data.username || d.id),
+        countryId: String(data.countryId || ''),
+        countryName: String(data.countryName || 'غير معروف'),
+        countryCode: String(data.countryCode || 'xx'),
+        muId: data.muId ? String(data.muId) : undefined,
+        muName: data.muName ? String(data.muName) : undefined,
+        avatarUrl: data.avatarUrl ? String(data.avatarUrl) : undefined,
+        level: Number(data.level || 0),
+        weeklyDamage,
+        totalDamage: Number(data.totalDamage || 0),
+        estimatedDailyDamage: Math.round(weeklyDamage / 7),
+        wealth: Number(data.wealth || 0),
+        playstyle,
+        isPilled: Boolean(data.isPilled),
+        hasDebuff: Boolean(data.hasDebuff),
+        isPillReady: Boolean(data.isPillReady),
+        buffsPercent: data.isPilled ? 60 : 0,
+        debuffsPercent: data.hasDebuff ? 20 : 0,
+        hungerCurrent: 0,
+        hungerMax: 4,
+        healthCurrent: 0,
+        healthMax: 100,
+        energyCurrent: 0,
+        energyMax: 100,
+        skills: {},
+        lastConnectionAt: data.lastConnectionAt ? String(data.lastConnectionAt) : undefined,
+        source: 'live',
+      };
+    });
+  } catch (err) {
+    console.warn('Could not read citizens_directory:', err);
+    return [];
+  }
+}
+

@@ -91,8 +91,8 @@ function buildWarEraHeaders(): Record<string, string> {
 }
 const IRAQ_ID = '683ddd2c24b5a2e114af15c3';
 const DIMEO_ID = '698c31a3ac44388ff13ea32a';
-const CACHE_TTL_MS = 180_000;
-const LEAGUES_CACHE_TTL_MS = 300_000;
+const CACHE_TTL_MS = 3_600_000; // 1 hour light refresh
+const LEAGUES_CACHE_TTL_MS = 3_600_000; // 1 hour light refresh
 
 // Verified live MU IDs for Iraq, Lebanon (United Iraqi Force), and Oman (DiMeo)
 // supplemented dynamically via mu.getManyPaginated search calls.
@@ -211,7 +211,7 @@ async function getCountriesRawCached(): Promise<any[]> {
   const cached = memoryCache.get(key) as CacheEntry<any[]> | undefined;
   if (cached && cached.expiresAt > Date.now()) return cached.data;
   const data = await trpcGet<any[]>('country.getAllCountries');
-  memoryCache.set(key, { data, expiresAt: Date.now() + 180_000 });
+  memoryCache.set(key, { data, expiresAt: Date.now() + 3_600_000 });
   return data;
 }
 
@@ -222,7 +222,7 @@ async function getMuWeeklyRankingCached(): Promise<{ tierValues?: any; count?: n
   const data = await trpcGet<{ tierValues?: any; count?: number; items?: any[] }>('ranking.getRanking', {
     rankingType: 'muWeeklyDamages',
   });
-  memoryCache.set(key, { data, expiresAt: Date.now() + 180_000 });
+  memoryCache.set(key, { data, expiresAt: Date.now() + 3_600_000 });
   return data;
 }
 
@@ -566,12 +566,15 @@ function extractPlayerQueryFromQuestion(question: string): string | null {
   return null;
 }
 
-// === Continuous Rolling Coalition Role Scanner (tRPC Batched: 25 accounts / 1 HTTP token) ===
+// === Continuous Rolling Coalition Role & Full Citizen Directory Scanner (tRPC Batched: 25 accounts / request) ===
 const SCANNER_BATCH_SIZE = 25;
-const SCANNER_INTERVAL_MS = 16_000;
-const CITIZEN_ROLE_TTL_MS = 25 * 60_000;
+const SCANNER_INTERVAL_MS = 60_000; // Gentle 1-min tick when draining unseen queue
+const CITIZEN_ROLE_TTL_MS = 3 * 3_600_000; // 3 hours before re-scanning an existing citizen
 
 const citizenRoleRegistry = new Map<string, ScannedRoleCitizen>();
+const fullCitizenRegistry = new Map<string, CitizenSnapshot>();
+let latestCountryInfoMap = new Map<string, { name: string; nameAr: string; code: string }>();
+let latestMuNameInfoMap = new Map<string, string>();
 const candidateQueue: Array<{ userId: string; countryId: string }> = [];
 const candidateQueuedSet = new Set<string>();
 const countryCursorState = new Map<string, { cursor?: string; pagesFetched: number; exhausted?: boolean }>();
@@ -737,18 +740,18 @@ async function runCoalitionScanStep(batchesToRun = 1): Promise<void> {
             enqueueRoleCandidate(item._id, country.id);
           }
           const prevPages = countryCursorState.get(country.id)?.pagesFetched ?? 0;
-          if (page.nextCursor && prevPages < 6) {
+          if (page.nextCursor) {
             countryCursorState.set(country.id, {
               cursor: page.nextCursor,
               pagesFetched: prevPages + 1,
               exhausted: false,
             });
           } else {
-            // Wrap back to page 1 on future cycle to capture newly active/changed citizens
+            // Reached end of country roster; wrap back to page 1 on future cycle
             countryCursorState.set(country.id, {
               cursor: undefined,
               pagesFetched: 0,
-              exhausted: false,
+              exhausted: true,
             });
           }
         });
@@ -758,18 +761,34 @@ async function runCoalitionScanStep(batchesToRun = 1): Promise<void> {
       const chunk = candidateQueue.splice(0, SCANNER_BATCH_SIZE);
       chunk.forEach((item) => candidateQueuedSet.delete(item.userId));
 
-      const skillsResults = await trpcBatchGet<any>(
-        chunk.map((item) => ({ procedure: 'user.getUserSkills', input: { userId: item.userId } })),
-        10000,
-        1
-      ).catch(() => []);
+      const [liteResults, skillsResults] = await Promise.all([
+        trpcBatchGet<any>(
+          chunk.map((item) => ({ procedure: 'user.getUserLite', input: { userId: item.userId } })),
+          10000,
+          1
+        ).catch(() => []),
+        trpcBatchGet<any>(
+          chunk.map((item) => ({ procedure: 'user.getUserSkills', input: { userId: item.userId } })),
+          10000,
+          1
+        ).catch(() => []),
+      ]);
 
-      skillsResults.forEach((skillData, idx) => {
-        const cand = chunk[idx];
-        if (!cand || !skillData) return;
-        const classified = classifyFromSkillsPayload(cand.userId, cand.countryId, skillData);
-        if (classified) {
-          citizenRoleRegistry.set(classified.userId, classified);
+      chunk.forEach((cand, idx) => {
+        const skillData = skillsResults[idx];
+        const liteData = liteResults[idx];
+        if (!cand) return;
+        if (skillData) {
+          const classified = classifyFromSkillsPayload(cand.userId, cand.countryId, skillData);
+          if (classified) {
+            citizenRoleRegistry.set(classified.userId, classified);
+          }
+        }
+        if (liteData && skillData) {
+          const snap = buildCitizenFromBatch(liteData, skillData, latestCountryInfoMap, latestMuNameInfoMap);
+          if (snap) {
+            fullCitizenRegistry.set(snap.id, snap);
+          }
         }
       });
 
@@ -1041,25 +1060,26 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
       ? topWealthRankMus.map(buildMuSummary)
       : [...topWeeklyMus].sort((a, b) => (b.wealth ?? 0) - (a.wealth ?? 0)).slice(0, 25);
 
-  // Use batched tRPC scan: up to 80 in standard mode, up to 150 when a WarEra API key is active
+  // Unrestricted batched tRPC scan: collect all ranked citizens, coalition members, MU members & Iraq roster
   const boostedKey = Boolean(getActiveWarEraApiKey());
-  const scanTarget = boostedKey ? 150 : 80;
   const weeklyRankUsers = weeklyUsersRank?.items ?? [];
   const totalRankUsers = totalUsersRank?.items ?? [];
   const wealthRankUsers = wealthUsersRank?.items ?? [];
 
+  latestCountryInfoMap = countryMap;
+  latestMuNameInfoMap = muNameMap;
+
   const iraqAndAllianceRankUserIds = weeklyRankUsers
     .filter((u: any) => u.country === iraqRaw._id || allianceCountryIds.has(u.country) || iraqAlliesSet.has(u.country))
-    .slice(0, boostedKey ? 45 : 22)
     .map((u: any) => u.user);
 
-  const iraqMuMemberIds = Array.isArray(dimeoMu?.members) ? dimeoMu.members.slice(0, boostedKey ? 28 : 14) : [];
-  const iraqRecentIds = (iraqUsersPage?.items ?? []).slice(0, boostedKey ? 28 : 14).map((u) => u._id);
-  const globalWeeklyTopIds = weeklyRankUsers.slice(0, boostedKey ? 50 : 30).map((u: any) => u.user);
-  const globalTotalTopIds = totalRankUsers.slice(0, boostedKey ? 30 : 16).map((u: any) => u.user);
-  const globalWealthTopIds = wealthRankUsers.slice(0, boostedKey ? 35 : 20).map((u: any) => u.user);
+  const iraqMuMemberIds = Array.isArray(dimeoMu?.members) ? dimeoMu.members : [];
+  const iraqRecentIds = (iraqUsersPage?.items ?? []).map((u) => u._id);
+  const globalWeeklyTopIds = weeklyRankUsers.map((u: any) => u.user);
+  const globalTotalTopIds = totalRankUsers.map((u: any) => u.user);
+  const globalWealthTopIds = wealthRankUsers.map((u: any) => u.user);
 
-  const allIdsToScan = Array.from(
+  const uniqueCandidateIds = Array.from(
     new Set([
       ...globalWeeklyTopIds,
       ...iraqAndAllianceRankUserIds,
@@ -1068,7 +1088,16 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
       ...iraqMuMemberIds,
       ...iraqRecentIds,
     ])
-  ).slice(0, scanTarget);
+  ).filter(Boolean) as string[];
+
+  // With an active API key, scan every discovered citizen immediately (no arbitrary 150 cap);
+  // without a key, still hydrate fresh chunks safely and queue the rest for rolling background discovery.
+  const allIdsToScan = boostedKey ? uniqueCandidateIds : uniqueCandidateIds.slice(0, 125);
+  if (!boostedKey) {
+    for (const uid of uniqueCandidateIds.slice(125)) {
+      enqueueRoleCandidate(uid, iraqRaw._id);
+    }
+  }
 
   const scannedCitizens: CitizenSnapshot[] = [];
   for (let i = 0; i < allIdsToScan.length; i += 25) {
@@ -1079,10 +1108,16 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
     ]);
     for (let j = 0; j < chunk.length; j++) {
       const snap = buildCitizenFromBatch(chunkLite[j], chunkSkills[j], countryMap, muNameMap);
-      if (snap) scannedCitizens.push(snap);
+      if (snap) {
+        scannedCitizens.push(snap);
+        fullCitizenRegistry.set(snap.id, snap);
+      }
     }
   }
-  const citizenById = new Map<string, CitizenSnapshot>(scannedCitizens.map((c) => [c.id, c]));
+
+  // Merge accumulated directory so previously scanned citizens stay visible across refreshes
+  const allAccumulatedCitizens = Array.from(fullCitizenRegistry.values());
+  const citizenById = new Map<string, CitizenSnapshot>(allAccumulatedCitizens.map((c) => [c.id, c]));
 
   // Seed rolling coalition registry with detailed scanned citizens + ranked coalition users
   const nowIso = new Date().toISOString();
@@ -1144,16 +1179,16 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
     }
   }
 
-  const iraqSample = scannedCitizens
+  const iraqSample = allAccumulatedCitizens
     .filter((c) => c.countryId === iraqRaw._id)
     .sort((a, b) => b.weeklyDamage - a.weeklyDamage || b.level - a.level);
-  const allianceSample = scannedCitizens
+  const allianceSample = allAccumulatedCitizens
     .filter(
       (c) => c.countryId === iraqRaw._id || allianceCountryIds.has(c.countryId) || iraqAlliesSet.has(c.countryId)
     )
     .sort((a, b) => b.weeklyDamage - a.weeklyDamage || b.level - a.level);
 
-  // Build leaderboards preserving exact ranking order (expanded up to 50)
+  // Build leaderboards preserving exact ranking order with NO arbitrary cap, plus all accumulated citizens
   const buildFallbackCitizen = (item: any, field: 'weekly' | 'total' | 'wealth'): CitizenSnapshot => {
     const cInfo = countryMap.get(item.country) ?? { name: 'Unknown', nameAr: 'غير معروف', code: 'xx' };
     const val = Number(item.value ?? 0);
@@ -1187,28 +1222,41 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
     };
   };
 
-  const topWeeklyCitizens: CitizenSnapshot[] = weeklyRankUsers.slice(0, 50).map((item: any) => {
+  const weeklySeen = new Set<string>();
+  const topWeeklyCitizens: CitizenSnapshot[] = weeklyRankUsers.map((item: any) => {
+    weeklySeen.add(item.user);
     const scanned = citizenById.get(item.user);
     if (scanned) return { ...scanned, weeklyDamage: Number(item.value ?? scanned.weeklyDamage) };
     return buildFallbackCitizen(item, 'weekly');
   });
+  for (const c of allAccumulatedCitizens) {
+    if (!weeklySeen.has(c.id)) topWeeklyCitizens.push(c);
+  }
+  topWeeklyCitizens.sort((a, b) => b.weeklyDamage - a.weeklyDamage || b.level - a.level);
 
-  const topTotalCitizens: CitizenSnapshot[] = totalRankUsers.slice(0, 40).map((item: any) => {
+  const totalSeen = new Set<string>();
+  const topTotalCitizens: CitizenSnapshot[] = totalRankUsers.map((item: any) => {
+    totalSeen.add(item.user);
     const scanned = citizenById.get(item.user);
     if (scanned) return { ...scanned, totalDamage: Number(item.value ?? scanned.totalDamage) };
     return buildFallbackCitizen(item, 'total');
   });
+  for (const c of allAccumulatedCitizens) {
+    if (!totalSeen.has(c.id)) topTotalCitizens.push(c);
+  }
+  topTotalCitizens.sort((a, b) => b.totalDamage - a.totalDamage || b.level - a.level);
 
-  const topWealthCitizens: CitizenSnapshot[] =
-    wealthRankUsers.length > 0
-      ? wealthRankUsers.slice(0, 40).map((item: any) => {
-          const scanned = citizenById.get(item.user);
-          if (scanned) return { ...scanned, wealth: Math.round(Number(item.value ?? scanned.wealth ?? 0)) };
-          return buildFallbackCitizen(item, 'wealth');
-        })
-      : [...scannedCitizens]
-          .sort((a, b) => (b.wealth ?? 0) - (a.wealth ?? 0))
-          .slice(0, 40);
+  const wealthSeen = new Set<string>();
+  const topWealthCitizens: CitizenSnapshot[] = wealthRankUsers.map((item: any) => {
+    wealthSeen.add(item.user);
+    const scanned = citizenById.get(item.user);
+    if (scanned) return { ...scanned, wealth: Math.round(Number(item.value ?? scanned.wealth ?? 0)) };
+    return buildFallbackCitizen(item, 'wealth');
+  });
+  for (const c of allAccumulatedCitizens) {
+    if (!wealthSeen.has(c.id)) topWealthCitizens.push(c);
+  }
+  topWealthCitizens.sort((a, b) => (b.wealth ?? 0) - (a.wealth ?? 0) || b.level - a.level);
 
   // Compute WarEra+ v2.0 strategic resources across alliance member nations
   const stratResourceCounts: Record<string, number> = {};
@@ -1306,9 +1354,9 @@ async function fetchLiveOverview(): Promise<OverviewPayload> {
   const hasKey = hasServerWarEraApiKey();
   return {
     sourceMode: 'live',
-    sourceNoteAr: `مباشر من WarEra API${hasKey ? ' (مفتاح API مفعل)' : ''} — تم فحص ${scannedCitizens.length} مواطناً نشطاً في العينة المباشرة (${iraqSample.length} من العراق، ${allianceSample.length} من التحالف والحلفاء).`,
+    sourceNoteAr: `مباشر من WarEra API${hasKey ? ' (مفتاح API مفعل)' : ''} — مسح شامل بدون حد (${allAccumulatedCitizens.length} مواطناً محفوظاً: ${iraqSample.length} من العراق، ${allianceSample.length} من التحالف والحلفاء · تحديث خفيف كل ساعة–3 ساعات).`,
     fetchedAt: new Date().toISOString(),
-    scannedCitizensCount: scannedCitizens.length,
+    scannedCitizensCount: allAccumulatedCitizens.length,
     hasServerApiKey: hasKey,
     activeApiTier: hasKey || Boolean(getActiveWarEraApiKey()) ? 'boosted' : 'standard',
     iraq: iraqSummary,
@@ -1698,6 +1746,17 @@ async function createApp(options: { withStaticAndVite?: boolean } = {}) {
       hasRequestApiKey: requestKey,
       activeApiTier: serverKey || requestKey ? 'boosted' : 'standard',
       recommendedRateLimitPerMin: serverKey || requestKey ? 500 : 100,
+    });
+  });
+
+  app.get('/api/warera/citizens-archive', (_req, res) => {
+    const citizens = Array.from(fullCitizenRegistry.values()).sort(
+      (a, b) => b.weeklyDamage - a.weeklyDamage || b.level - a.level
+    );
+    res.json({
+      count: citizens.length,
+      updatedAt: lastSweepAt,
+      citizens,
     });
   });
 

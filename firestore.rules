@@ -105,6 +105,37 @@ service cloud.firestore {
         && data.recordedAt == request.time;
     }
 
+    function isValidCitizenDirectory(data, citizenId) {
+      return data.keys().hasAll([
+        'citizenId', 'username', 'level', 'weeklyDamage', 'totalDamage', 'playstyle', 'updatedAt'
+      ])
+        && data.keys().hasOnly([
+          'citizenId', 'username', 'countryId', 'countryName', 'countryCode',
+          'muId', 'muName', 'avatarUrl', 'level', 'weeklyDamage', 'totalDamage',
+          'wealth', 'playstyle', 'isPilled', 'hasDebuff', 'isPillReady',
+          'lastConnectionAt', 'updatedAt'
+        ])
+        && data.citizenId == citizenId
+        && isValidId(data.citizenId)
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 80
+        && (!('countryId' in data) || (data.countryId is string && data.countryId.size() <= 64))
+        && (!('countryName' in data) || (data.countryName is string && data.countryName.size() <= 80))
+        && (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 10))
+        && (!('muId' in data) || (data.muId is string && data.muId.size() <= 64))
+        && (!('muName' in data) || (data.muName is string && data.muName.size() <= 100))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 300))
+        && data.level is number && data.level >= 0 && data.level <= 500
+        && data.weeklyDamage is number && data.weeklyDamage >= 0
+        && data.totalDamage is number && data.totalDamage >= 0
+        && (!('wealth' in data) || (data.wealth is number && data.wealth >= 0))
+        && data.playstyle in ['war', 'eco', 'looter', 'hybrid']
+        && (!('isPilled' in data) || data.isPilled is bool)
+        && (!('hasDebuff' in data) || data.hasDebuff is bool)
+        && (!('isPillReady' in data) || data.isPillReady is bool)
+        && (!('lastConnectionAt' in data) || (data.lastConnectionAt is string && data.lastConnectionAt.size() <= 48))
+        && data.updatedAt == request.time;
+    }
+
     // === Public Non-PII Player Search Counters ===
     match /player_stats/{playerId} {
       allow get: if isValidId(playerId);
@@ -190,6 +221,16 @@ service cloud.firestore {
     match /admins/{uid} {
       allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
       allow create, update, delete: if isAdmin() && isValidId(uid);
+    }
+
+    // === Full Persisted Citizens Directory (public read, admin write) ===
+    match /citizens_directory/{citizenId} {
+      allow get: if isValidId(citizenId);
+      allow list: if resource.data.level >= 0;
+      allow create, update: if isAdmin()
+        && isValidId(citizenId)
+        && isValidCitizenDirectory(incoming(), citizenId);
+      allow delete: if isAdmin() && isValidId(citizenId);
     }
   }
 }
