@@ -153,6 +153,10 @@ export function createEmptySkillLevels(): Record<SkillKey, number> {
 /**
  * WarEra triangular cost per skill: level L costs L*(L+1)/2 cumulative skill points.
  */
+export const MAX_REGULAR_LEVEL_FOR_SP = 50;
+export const MAX_REGULAR_SP = 200;
+export const MAX_MASTERY_PER_SKILL = 5;
+
 export function getSkillTotalCost(level: number): number {
   const clamped = Math.max(0, Math.min(10, Math.floor(level)));
   return (clamped * (clamped + 1)) / 2;
@@ -167,16 +171,55 @@ export function getTotalSpentSkillPoints(skills: Partial<Record<SkillKey, number
   return ALL_SKILL_KEYS.reduce((sum, key) => sum + getSkillTotalCost(skills[key] ?? 0), 0);
 }
 
-export function getSkillStatValue(key: SkillKey, level: number): number {
+/**
+ * WarEra Mastery Points (MP):
+ * - Levels 1..50 grant 4 regular Skill Points (SP) per level (max 200 SP).
+ * - Above Level 50 (e.g. Lv.51..70), each level grants 1 Mastery Point (MP).
+ * - Mastery rank M on a single skill costs 2^(M-1) per step (1, 2, 4, 8, 16 MP),
+ *   totaling (2^M - 1) cumulative MP (1, 3, 7, 15, 31).
+ */
+export function getMasteryStepCost(currentMasteryLevel: number): number {
+  const cur = Math.max(0, Math.floor(currentMasteryLevel));
+  if (cur >= MAX_MASTERY_PER_SKILL) return Infinity;
+  return 2 ** cur;
+}
+
+export function getMasteryTotalCost(masteryLevel: number): number {
+  const clamped = Math.max(0, Math.min(MAX_MASTERY_PER_SKILL, Math.floor(masteryLevel)));
+  return 2 ** clamped - 1;
+}
+
+export function getTotalSpentMasteryPoints(masterySkills: Partial<Record<SkillKey, number>>): number {
+  return ALL_SKILL_KEYS.reduce((sum, key) => sum + getMasteryTotalCost(masterySkills[key] ?? 0), 0);
+}
+
+export function combineSkillAndMasteryLevels(
+  skills: Partial<Record<SkillKey, number>>,
+  masterySkills: Partial<Record<SkillKey, number>>
+): Record<SkillKey, number> {
+  const combined = createEmptySkillLevels();
+  for (const key of ALL_SKILL_KEYS) {
+    combined[key] = Math.max(0, (skills[key] ?? 0) + (masterySkills[key] ?? 0));
+  }
+  return combined;
+}
+
+export function getSkillStatValue(key: SkillKey, effectiveLevel: number): number {
   const def = SKILL_DEFINITIONS[key];
-  const clamped = Math.max(0, Math.min(def.maxLevel, Math.floor(level)));
+  const maxAllowed = def.maxLevel + MAX_MASTERY_PER_SKILL;
+  const clamped = Math.max(0, Math.min(maxAllowed, Math.floor(effectiveLevel)));
   return def.baseValue + clamped * def.stepValue;
 }
 
 export function getAvailableSkillPointsForLevel(playerLevel: number, bonusSkillPoints = 0): number {
   const lvl = Math.max(1, Math.floor(playerLevel));
   const bonus = Math.max(0, Math.floor(bonusSkillPoints));
-  return lvl * 4 + bonus;
+  return Math.min(MAX_REGULAR_LEVEL_FOR_SP, lvl) * 4 + bonus;
+}
+
+export function getAvailableMasteryPointsForLevel(playerLevel: number): number {
+  const lvl = Math.max(1, Math.floor(playerLevel));
+  return Math.max(0, lvl - MAX_REGULAR_LEVEL_FOR_SP);
 }
 
 export function classifyCitizenPlaystyle(skills: Partial<Record<SkillKey, number>>): PlaystyleMode {
@@ -349,10 +392,56 @@ function allocateWithWeights(
   return skills;
 }
 
+function allocateMasteryWithWeights(
+  totalMasteryPoints: number,
+  regularSkills: Record<SkillKey, number>,
+  weights: Partial<Record<SkillKey, number>>
+): Record<SkillKey, number> {
+  const mastery = createEmptySkillLevels();
+  let budget = Math.max(0, Math.floor(totalMasteryPoints));
+
+  while (budget > 0) {
+    let bestSkill: SkillKey | null = null;
+    let bestScore = -1;
+
+    for (const key of ALL_SKILL_KEYS) {
+      const mLvl = mastery[key];
+      const weight = weights[key] ?? 0;
+      if (weight <= 0 || mLvl >= MAX_MASTERY_PER_SKILL) continue;
+
+      const nextEffective = regularSkills[key] + mLvl + 1;
+      // Avoid wasting Mastery on percentage skills already capped at 100%
+      if (key === 'precision' && getSkillStatValue('precision', regularSkills[key] + mLvl) >= 100) {
+        continue;
+      }
+      if (key === 'criticalChance' && getSkillStatValue('criticalChance', regularSkills[key] + mLvl) >= 100) {
+        continue;
+      }
+      if (nextEffective > SKILL_DEFINITIONS[key].maxLevel + MAX_MASTERY_PER_SKILL) continue;
+
+      const cost = getMasteryStepCost(mLvl);
+      if (cost > budget) continue;
+
+      const score = weight / cost;
+      if (score > bestScore) {
+        bestScore = score;
+        bestSkill = key;
+      }
+    }
+
+    if (!bestSkill) break;
+    budget -= getMasteryStepCost(mastery[bestSkill]);
+    mastery[bestSkill] += 1;
+  }
+
+  return mastery;
+}
+
 function buildPresetForMode(
   mode: PlaystyleMode,
   input: BuildInput,
-  totalPoints: number
+  totalPoints: number,
+  totalMasteryPoints: number
 ): BuildRecommendation {
   const neededCompanyLevel = Math.max(0, Math.min(10, input.companiesOwned - 2));
   const neededMgmtLevel = Math.max(0, Math.min(10, input.workersCount - 1));
@@ -462,16 +551,29 @@ function buildPresetForMode(
   }
 
   const skills = allocateWithWeights(totalPoints, weights, minimums);
+  const masterySkills = allocateMasteryWithWeights(totalMasteryPoints, skills, weights);
+  const effectiveSkills = combineSkillAndMasteryLevels(skills, masterySkills);
   const spentPoints = getTotalSpentSkillPoints(skills);
-  const metrics = calculateBuildMetrics(skills, input);
+  const spentMasteryPoints = getTotalSpentMasteryPoints(masterySkills);
+  const metrics = calculateBuildMetrics(effectiveSkills, input);
+
+  if (totalMasteryPoints > 0) {
+    reasons.push(
+      `تم توزيع ${spentMasteryPoints} من أصل ${totalMasteryPoints} نقطة ماستر (★ MP) على المهارات الأعلى تأثيراً بنظام التدرج المضاعف (1 ثم 2 ثم 4 ثم 8).`
+    );
+  }
 
   return {
     nameAr,
     playstyle: mode,
     skills,
+    masterySkills,
     spentPoints,
     totalPoints,
     remainingPoints: Math.max(0, totalPoints - spentPoints),
+    spentMasteryPoints,
+    totalMasteryPoints,
+    remainingMasteryPoints: Math.max(0, totalMasteryPoints - spentMasteryPoints),
     reasons,
     pros,
     tradeoffs,
@@ -481,7 +583,8 @@ function buildPresetForMode(
 
 export function optimizeBuild(input: BuildInput): OptimizerResult {
   const totalPoints = getAvailableSkillPointsForLevel(input.level, input.bonusSkillPoints ?? 0);
-  const recommended = buildPresetForMode(input.playstyle, input, totalPoints);
+  const totalMasteryPoints = getAvailableMasteryPointsForLevel(input.level);
+  const recommended = buildPresetForMode(input.playstyle, input, totalPoints, totalMasteryPoints);
   const altMode: PlaystyleMode =
     input.playstyle === 'war'
       ? 'hybrid'
@@ -490,12 +593,15 @@ export function optimizeBuild(input: BuildInput): OptimizerResult {
         : input.playstyle === 'looter'
           ? 'war'
           : 'war';
-  const alternative = buildPresetForMode(altMode, input, totalPoints);
+  const alternative = buildPresetForMode(altMode, input, totalPoints, totalMasteryPoints);
 
+  const cappedBaseLvl = Math.min(MAX_REGULAR_LEVEL_FOR_SP, Math.max(1, Math.floor(input.level)));
+  const baseSp = cappedBaseLvl * 4;
   const assumptions = [
-    `تُحسب نقاط المهارات المتاحة على أساس 4 نقاط لكل مستوى (${input.level} × 4 = ${input.level * 4})${input.bonusSkillPoints ? ` + ${input.bonusSkillPoints} نقطة إضافية` : ''}.`,
-    'تعتمد تكلفة الترقية على معادلة WarEra التصاعدية (المستوى N يكلف N نقطة إضافية: 1، 3، 6، 10 ... حتى 55 للمستوى 10).',
-    'تقديرات الدمج والإنتاج تُعرض كنطاقات (الحد الأدنى - الحد الأقصى) لأن الأسعار السوقية ومستوى العتاد والمعدات تتغير باستمرار.',
+    `نقاط المهارات الأساسية (SP) تُمنح بمعدل 4 نقاط لكل مستوى حتى المستوى 50 كحد أقصى (${cappedBaseLvl} × 4 = ${baseSp} نقطة من أصل 200)${input.bonusSkillPoints ? ` + ${input.bonusSkillPoints} نقطة إضافية` : ''}.`,
+    `فوق المستوى 50 (حتى المستوى 70): تحصل على نقطة ماستر (★ MP) واحدة عن كل مستوى إضافي (مستواك الحالي يمنحك ${totalMasteryPoints} نقطة ماستر).`,
+    'تكلفة ترقية المهارة الأساسية تصاعدية (1، 2، 3 ... حتى 10 بمجموع 55)، بينما ترقية الماستر (★) على نفس المهارة تتضاعف: الخطوة الأولى 1 MP، الثانية 2 MP (مجموع 3)، الثالثة 4 MP (مجموع 7)، الرابعة 8 MP (مجموع 15) وتضيف +1 مستوى فوق المهارة.',
+    'تقديرات الدمج والإنتاج تُعرض كنطاقات (الحد الأدنى - الحد الأقصى) لأن الأسعار السوقية ومستوى العتاد تتغير باستمرار.',
   ];
 
   return { recommended, alternative, assumptions };

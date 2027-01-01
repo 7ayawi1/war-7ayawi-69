@@ -2548,6 +2548,9 @@ async function createApp(options: { withStaticAndVite?: boolean } = {}) {
       pillUsage = 'standard',
       budgetTier = 'medium',
       recommendedSkills = {},
+      masterySkills = {},
+      totalSkillPoints,
+      totalMasteryPoints,
     } = req.body ?? {};
 
     try {
@@ -2556,16 +2559,22 @@ async function createApp(options: { withStaticAndVite?: boolean } = {}) {
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
 
+      const spLine = typeof totalSkillPoints === 'number' ? totalSkillPoints : Math.min(50, Number(level) || 1) * 4;
+      const mpLine = typeof totalMasteryPoints === 'number' ? totalMasteryPoints : Math.max(0, (Number(level) || 1) - 50);
+
       const prompt = `حلل وضع هذا اللاعب في لعبة WarEra وقدم له أفضل خطة بناء وتجهيز عسكري/اقتصادي بالعربية:
-- المستوى (Level): ${level}
+- المستوى (Level): ${level} (نقاط المهارات الأساسية: ${spLine} بحد أقصى 200 عند Lv.50، نقاط الماستر MP فوق Lv.50: ${mpLine})
 - عدد الشركات: ${companiesOwned}
 - عدد العمال: ${workersCount}
 - النمط المطلوب: ${playstyle}
 - استخدام الكبسولات (Pills +60% لمدة 8 ساعات يتبعه تأثير سلبي 15.5 ساعة): ${pillUsage}
 - الميزانية التقريبية للعتاد: ${budgetTier}
-- التوزيع الرياضي المبدئي للمهارات: ${JSON.stringify(recommendedSkills)}
+- التوزيع الرياضي الفعلي للمهارات (بعد دمج الماستر): ${JSON.stringify(recommendedSkills)}
+- توزيع نقاط الماستر (★ MP): ${JSON.stringify(masterySkills)}
 
 معلومات اللعبة الدقيقة:
+- المهارات الأساسية: حدها الأقصى 200 SP عند المستوى 50 (4 نقاط لكل مستوى). فوق المستوى 50 (حتى 70) يحصل اللاعب على 1 نقطة ماستر (MP) لكل مستوى.
+- ترقية الماستر (Mastery) لنفس المهارة تضيف +1 مستوى وتكلف بشكل مضاعف: 1 ثم 2 ثم 4 ثم 8 MP.
 - الأسلحة: Knife (شائع), Gun (غير شائع), Rifle (نادر), Sniper (ملحمي), Tank (أسطوري), Jet (خرافي).
 - الدروع: Helmet (يزيد Crit Damage), Chest & Pants (Armor مع soft-cap بعد 50%), Boots (Dodge), Gloves (Precision للوصول لـ 100%).
 - الذخيرة: Light (+10%), Medium (+20%), Heavy (+40%).

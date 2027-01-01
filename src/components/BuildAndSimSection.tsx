@@ -10,12 +10,18 @@ import type {
 import { calculateRespecPayback } from '../lib/communityToolsMath';
 import {
   ALL_SKILL_KEYS,
+  MAX_MASTERY_PER_SKILL,
   SKILL_DEFINITIONS,
   calculateBuildMetrics,
+  combineSkillAndMasteryLevels,
   createEmptySkillLevels,
+  getAvailableMasteryPointsForLevel,
   getAvailableSkillPointsForLevel,
+  getMasteryStepCost,
+  getMasteryTotalCost,
   getSkillStatValue,
   getSkillTotalCost,
+  getTotalSpentMasteryPoints,
   getTotalSpentSkillPoints,
   optimizeBuild,
 } from '../lib/wareraMath';
@@ -78,6 +84,9 @@ export function BuildAndSimSection({
   const [customSkills, setCustomSkills] = useState<Record<SkillKey, number>>(() =>
     createEmptySkillLevels()
   );
+  const [customMasterySkills, setCustomMasterySkills] = useState<Record<SkillKey, number>>(() =>
+    createEmptySkillLevels()
+  );
 
   // Gemini AI Tactical Advisor State
   const [aiLoading, setAiLoading] = useState(false);
@@ -105,12 +114,16 @@ export function BuildAndSimSection({
     setLevel(Math.max(1, importedCitizen.level || 30));
     setPlaystyle(importedCitizen.playstyle || 'war');
     const filled = createEmptySkillLevels();
+    const filledMastery = createEmptySkillLevels();
     for (const key of ALL_SKILL_KEYS) {
-      if (typeof importedCitizen.skills[key] === 'number') {
-        filled[key] = importedCitizen.skills[key]!;
+      const val = importedCitizen.skills[key];
+      if (typeof val === 'number') {
+        filled[key] = Math.min(10, Math.max(0, Math.floor(val)));
+        filledMastery[key] = Math.min(MAX_MASTERY_PER_SKILL, Math.max(0, Math.floor(val) - 10));
       }
     }
     setCustomSkills(filled);
+    setCustomMasterySkills(filledMastery);
     setCompareTarget('custom');
     setSubView('optimizer');
   }, [importedCitizen]);
@@ -143,10 +156,16 @@ export function BuildAndSimSection({
   const optimizerResult = useMemo(() => optimizeBuild(buildInput), [buildInput]);
 
   const totalBudget = getAvailableSkillPointsForLevel(level, bonusSkillPoints);
+  const totalMasteryBudget = getAvailableMasteryPointsForLevel(level);
   const customSpent = getTotalSpentSkillPoints(customSkills);
+  const customSpentMastery = getTotalSpentMasteryPoints(customMasterySkills);
+  const customEffectiveSkills = useMemo(
+    () => combineSkillAndMasteryLevels(customSkills, customMasterySkills),
+    [customSkills, customMasterySkills]
+  );
   const customMetrics = useMemo(
-    () => calculateBuildMetrics(customSkills, buildInput),
-    [customSkills, buildInput]
+    () => calculateBuildMetrics(customEffectiveSkills, buildInput),
+    [customEffectiveSkills, buildInput]
   );
 
   const comparisonBuild =
@@ -156,14 +175,19 @@ export function BuildAndSimSection({
           nameAr: 'بناء مخصص (تعديل يدوي)',
           playstyle: 'hybrid' as const,
           skills: customSkills,
+          masterySkills: customMasterySkills,
           spentPoints: customSpent,
           totalPoints: totalBudget,
           remainingPoints: totalBudget - customSpent,
+          spentMasteryPoints: customSpentMastery,
+          totalMasteryPoints: totalMasteryBudget,
+          remainingMasteryPoints: totalMasteryBudget - customSpentMastery,
           metrics: customMetrics,
         };
 
   function copyRecommendedToCustom() {
     setCustomSkills({ ...optimizerResult.recommended.skills });
+    setCustomMasterySkills({ ...optimizerResult.recommended.masterySkills });
     setCompareTarget('custom');
   }
 
@@ -172,10 +196,19 @@ export function BuildAndSimSection({
     setCustomSkills((prev) => ({ ...prev, [key]: clamped }));
   }
 
+  function updateCustomMasterySkill(key: SkillKey, nextVal: number) {
+    const clamped = Math.max(0, Math.min(MAX_MASTERY_PER_SKILL, nextVal));
+    setCustomMasterySkills((prev) => ({ ...prev, [key]: clamped }));
+  }
+
   async function requestAiRecommendation() {
     setAiLoading(true);
     setAiError(null);
     try {
+      const effectiveRecommended = combineSkillAndMasteryLevels(
+        optimizerResult.recommended.skills,
+        optimizerResult.recommended.masterySkills
+      );
       const res = await fetch('/api/ai/recommend-build', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -186,7 +219,10 @@ export function BuildAndSimSection({
           playstyle,
           pillUsage,
           budgetTier,
-          recommendedSkills: optimizerResult.recommended.skills,
+          recommendedSkills: effectiveRecommended,
+          masterySkills: optimizerResult.recommended.masterySkills,
+          totalSkillPoints: totalBudget,
+          totalMasteryPoints: totalMasteryBudget,
         }),
       });
       const json = await res.json();
@@ -301,15 +337,25 @@ export function BuildAndSimSection({
                   id="opt-level"
                   type="range"
                   min={1}
-                  max={100}
-                  value={level}
+                  max={70}
+                  value={Math.min(70, level)}
                   onChange={(e) => setLevel(Number(e.target.value))}
                   className="mt-2 w-full accent-[var(--accent-primary)]"
                 />
-                <div className="mt-1 flex justify-between font-mono-num text-[11px] text-[var(--text-muted)]">
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-1 font-mono-num text-[11px] text-[var(--text-muted)]">
                   <span>1</span>
-                  <span>المتاح: {totalBudget} نقطة</span>
-                  <span>100</span>
+                  <span className="text-[var(--text-secondary)]">
+                    SP: <strong className="text-[var(--accent-primary)]">{totalBudget}</strong> / 200
+                    {totalMasteryBudget > 0 ? (
+                      <>
+                        {' · '}
+                        <strong className="text-violet-400">★ {totalMasteryBudget} MP</strong>
+                      </>
+                    ) : (
+                      ' · ماستر بعد Lv.50'
+                    )}
+                  </span>
+                  <span>70</span>
                 </div>
               </div>
 
@@ -565,13 +611,25 @@ export function BuildAndSimSection({
                     {optimizerResult.recommended.nameAr}
                   </h2>
                 </div>
-                <div className="font-mono-num text-xs text-[var(--text-secondary)]">
-                  المستخدم:{' '}
-                  <span className="font-bold text-[var(--accent-primary)]">
-                    {optimizerResult.recommended.spentPoints}
-                  </span>{' '}
-                  / {optimizerResult.recommended.totalPoints} نقطة (متبقي{' '}
-                  {optimizerResult.recommended.remainingPoints})
+                <div className="flex flex-wrap items-center gap-3 font-mono-num text-xs text-[var(--text-secondary)]">
+                  <span>
+                    SP:{' '}
+                    <span className="font-bold text-[var(--accent-primary)]">
+                      {optimizerResult.recommended.spentPoints}
+                    </span>{' '}
+                    / {optimizerResult.recommended.totalPoints} (متبقي{' '}
+                    {optimizerResult.recommended.remainingPoints})
+                  </span>
+                  {optimizerResult.recommended.totalMasteryPoints > 0 && (
+                    <span className="rounded-md border border-violet-500/35 bg-violet-500/10 px-2 py-0.5 text-violet-300">
+                      ★ MP:{' '}
+                      <strong className="text-violet-200">
+                        {optimizerResult.recommended.spentMasteryPoints}
+                      </strong>{' '}
+                      / {optimizerResult.recommended.totalMasteryPoints} (متبقي{' '}
+                      {optimizerResult.recommended.remainingMasteryPoints})
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -612,8 +670,10 @@ export function BuildAndSimSection({
                 {ALL_SKILL_KEYS.map((key) => {
                   const def = SKILL_DEFINITIONS[key];
                   const lvl = optimizerResult.recommended.skills[key];
-                  const val = getSkillStatValue(key, lvl);
+                  const masteryLvl = optimizerResult.recommended.masterySkills[key] ?? 0;
+                  const val = getSkillStatValue(key, lvl + masteryLvl);
                   const cost = getSkillTotalCost(lvl);
+                  const masteryCost = getMasteryTotalCost(masteryLvl);
                   return (
                     <div
                       key={key}
@@ -626,16 +686,26 @@ export function BuildAndSimSection({
                           <div className="font-mono-num text-[11px] text-[var(--text-muted)]">
                             <bdi dir="ltr">{val} {def.unit}</bdi>
                             <span className="mx-1">·</span>
-                            <bdi>{cost} نقطة</bdi>
+                            <bdi>{cost} SP</bdi>
+                            {masteryLvl > 0 && (
+                              <span className="text-violet-400"> + {masteryCost} MP</span>
+                            )}
                           </div>
                         </div>
                       </div>
-                      <div
-                        className={`font-mono-num text-sm font-bold ${
-                          lvl > 0 ? 'text-[var(--accent-primary)]' : 'text-[var(--text-muted)]'
-                        }`}
-                      >
-                        Lv.{lvl}
+                      <div className="flex items-center gap-1.5 font-mono-num text-sm font-bold">
+                        <span
+                          className={
+                            lvl > 0 ? 'text-[var(--accent-primary)]' : 'text-[var(--text-muted)]'
+                          }
+                        >
+                          Lv.{lvl}
+                        </span>
+                        {masteryLvl > 0 && (
+                          <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[11px] font-bold text-violet-300 border border-violet-500/35">
+                            ★+{masteryLvl}
+                          </span>
+                        )}
                       </div>
                     </div>
                   );
@@ -702,19 +772,32 @@ export function BuildAndSimSection({
               </div>
 
               <div className="space-y-3 text-xs">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-[var(--text-primary)]">{comparisonBuild.nameAr}</span>
-                  <span
-                    className={`font-mono-num font-semibold ${
-                      comparisonBuild.remainingPoints < 0 ? 'text-rose-700 dark:text-rose-400' : 'text-[var(--text-muted)]'
-                    }`}
-                  >
-                    {comparisonBuild.spentPoints} / {comparisonBuild.totalPoints} نقطة
-                  </span>
+                  <div className="flex items-center gap-2 font-mono-num font-semibold">
+                    <span
+                      className={
+                        comparisonBuild.remainingPoints < 0 ? 'text-rose-700 dark:text-rose-400' : 'text-[var(--text-muted)]'
+                      }
+                    >
+                      {comparisonBuild.spentPoints} / {comparisonBuild.totalPoints} SP
+                    </span>
+                    {(comparisonBuild.totalMasteryPoints > 0 || comparisonBuild.spentMasteryPoints > 0) && (
+                      <span
+                        className={
+                          comparisonBuild.remainingMasteryPoints < 0
+                            ? 'text-rose-700 dark:text-rose-400'
+                            : 'text-violet-400'
+                        }
+                      >
+                        · ★ {comparisonBuild.spentMasteryPoints} / {comparisonBuild.totalMasteryPoints} MP
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {compareTarget === 'custom' && (
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={copyRecommendedToCustom}
@@ -722,8 +805,12 @@ export function BuildAndSimSection({
                     >
                       نسخ التوصية للبناء المخصص وتعديلها
                     </button>
-                    {comparisonBuild.remainingPoints < 0 && (
-                      <span className="text-rose-700 dark:text-rose-400">تجاوزت ميزانية النقاط المتاحة!</span>
+                    {(comparisonBuild.remainingPoints < 0 || comparisonBuild.remainingMasteryPoints < 0) && (
+                      <span className="text-rose-700 dark:text-rose-400">
+                        {comparisonBuild.remainingMasteryPoints < 0
+                          ? 'تجاوزت ميزانية نقاط الماستر (MP)!'
+                          : 'تجاوزت ميزانية النقاط الأساسية (SP)!'}
+                      </span>
                     )}
                   </div>
                 )}
@@ -787,33 +874,73 @@ export function BuildAndSimSection({
               </div>
 
               {compareTarget === 'custom' ? (
-                <div className="max-h-72 overflow-y-auto space-y-2 border-t border-[var(--border-subtle)] pt-3">
+                <div className="max-h-80 overflow-y-auto space-y-2 border-t border-[var(--border-subtle)] pt-3">
+                  <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] pb-1">
+                    <span>المهارة</span>
+                    <div className="flex items-center gap-4">
+                      <span>الأساسي (0–10)</span>
+                      <span className="text-violet-400">★ الماستر (1,2,4,8 MP)</span>
+                    </div>
+                  </div>
                   {ALL_SKILL_KEYS.map((key) => {
                     const def = SKILL_DEFINITIONS[key];
                     const lvl = customSkills[key];
+                    const mLvl = customMasterySkills[key];
+                    const nextStepCost = getMasteryStepCost(mLvl);
                     return (
                       <div key={key} className="flex items-center justify-between gap-2 text-xs">
                         <span className="text-[var(--text-secondary)] truncate">{def.labelAr}</span>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            aria-label={`إنقاص ${def.labelAr}`}
-                            onClick={() => updateCustomSkill(key, lvl - 1)}
-                            className="h-7 w-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label={`إنقاص ${def.labelAr}`}
+                              onClick={() => updateCustomSkill(key, lvl - 1)}
+                              className="h-6 w-6 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                            >
+                              -
+                            </button>
+                            <span className="w-6 text-center font-mono-num font-bold text-[var(--text-primary)]">
+                              {lvl}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`زيادة ${def.labelAr}`}
+                              onClick={() => updateCustomSkill(key, lvl + 1)}
+                              className="h-6 w-6 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                            >
+                              +
+                            </button>
+                          </div>
+
+                          <div
+                            className="flex items-center gap-1 rounded border border-violet-500/30 bg-violet-500/10 px-1 py-0.5"
+                            title={
+                              mLvl < MAX_MASTERY_PER_SKILL
+                                ? `الترقية التالية للماستر تكلف ${nextStepCost} MP`
+                                : 'الحد الأقصى للماستر'
+                            }
                           >
-                            -
-                          </button>
-                          <span className="w-8 text-center font-mono-num font-bold text-[var(--text-primary)]">
-                            {lvl}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label={`زيادة ${def.labelAr}`}
-                            onClick={() => updateCustomSkill(key, lvl + 1)}
-                            className="h-7 w-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)]"
-                          >
-                            +
-                          </button>
+                            <button
+                              type="button"
+                              aria-label={`إنقاص ماستر ${def.labelAr}`}
+                              onClick={() => updateCustomMasterySkill(key, mLvl - 1)}
+                              className="h-5 w-5 rounded bg-[var(--bg-elevated)] text-violet-300"
+                            >
+                              -
+                            </button>
+                            <span className="w-8 text-center font-mono-num text-[11px] font-bold text-violet-300">
+                              ★{mLvl}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`زيادة ماستر ${def.labelAr}`}
+                              onClick={() => updateCustomMasterySkill(key, mLvl + 1)}
+                              className="h-5 w-5 rounded bg-[var(--bg-elevated)] text-violet-300"
+                            >
+                              +
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
@@ -823,14 +950,23 @@ export function BuildAndSimSection({
                 <div className="border-t border-[var(--border-subtle)] pt-3 text-xs space-y-2">
                   <p className="font-semibold text-[var(--text-primary)]">توزيع البديل المقترح:</p>
                   <div className="grid grid-cols-2 gap-2">
-                    {ALL_SKILL_KEYS.filter((k) => optimizerResult.alternative.skills[k] > 0).map((k) => (
-                      <div key={k} className="flex justify-between text-[var(--text-secondary)]">
-                        <span className="truncate">{SKILL_DEFINITIONS[k].labelAr.split('(')[0]}</span>
-                        <span className="font-mono-num text-[var(--accent-primary)]">
-                          Lv.{optimizerResult.alternative.skills[k]}
-                        </span>
-                      </div>
-                    ))}
+                    {ALL_SKILL_KEYS.filter(
+                      (k) =>
+                        optimizerResult.alternative.skills[k] > 0 ||
+                        (optimizerResult.alternative.masterySkills[k] ?? 0) > 0
+                    ).map((k) => {
+                      const reg = optimizerResult.alternative.skills[k];
+                      const mast = optimizerResult.alternative.masterySkills[k] ?? 0;
+                      return (
+                        <div key={k} className="flex justify-between text-[var(--text-secondary)]">
+                          <span className="truncate">{SKILL_DEFINITIONS[k].labelAr.split('(')[0]}</span>
+                          <span className="font-mono-num text-[var(--accent-primary)]">
+                            Lv.{reg}
+                            {mast > 0 ? <span className="text-violet-400"> ★+{mast}</span> : null}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

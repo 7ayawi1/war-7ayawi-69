@@ -906,30 +906,36 @@ export function CombatSimulatorSection({ importedCitizen, unifiedProfile }: Comb
                 ['dodge', 'المراوغة (Dodge)'],
                 ['lootChance', 'فرصة الغنائم (Loot)'],
               ] as Array<[SkillKey, string]>
-            ).map(([key, label]) => (
-              <div key={key} className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 min-w-0">
-                  <SkillIcon skill={key} alt={label} size={18} />
-                  <span className="text-[var(--text-secondary)] truncate">{label}</span>
+            ).map(([key, label]) => {
+              const effLvl = skills[key];
+              const regLvl = Math.min(10, effLvl);
+              const mastLvl = Math.max(0, effLvl - 10);
+              return (
+                <div key={key} className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <SkillIcon skill={key} alt={label} size={18} />
+                    <span className="text-[var(--text-secondary)] truncate">{label}</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <input
+                      type="range"
+                      min={0}
+                      max={15}
+                      aria-label={label}
+                      value={effLvl}
+                      onChange={(e) =>
+                        setSkills((prev) => ({ ...prev, [key]: Number(e.target.value) }))
+                      }
+                      className="w-24 accent-[var(--accent-primary)]"
+                    />
+                    <span className="w-16 text-left font-mono-num font-bold text-[var(--accent-primary)]">
+                      Lv.{regLvl}
+                      {mastLvl > 0 ? <span className="text-violet-400"> ★+{mastLvl}</span> : null}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <input
-                    type="range"
-                    min={0}
-                    max={10}
-                    aria-label={label}
-                    value={skills[key]}
-                    onChange={(e) =>
-                      setSkills((prev) => ({ ...prev, [key]: Number(e.target.value) }))
-                    }
-                    className="w-24 accent-[var(--accent-primary)]"
-                  />
-                  <span className="w-10 text-left font-mono-num font-bold text-[var(--accent-primary)]">
-                    Lv.{skills[key]}
-                  </span>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="border-t border-[var(--border-subtle)] pt-4 space-y-2 text-xs">

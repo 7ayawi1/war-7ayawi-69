@@ -60,9 +60,13 @@ export interface BuildRecommendation {
   nameAr: string;
   playstyle: PlaystyleMode;
   skills: Record<SkillKey, number>;
+  masterySkills: Record<SkillKey, number>;
   spentPoints: number;
   totalPoints: number;
   remainingPoints: number;
+  spentMasteryPoints: number;
+  totalMasteryPoints: number;
+  remainingMasteryPoints: number;
   reasons: string[];
   pros: string[];
   tradeoffs: string[];
